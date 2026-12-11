@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Stylised "N" built from two pillars and a diagonal, with a spark -->
+    <path android:fillColor="#7C5CFF" android:pathData="M34,32h9v44h-9z"/>
+    <path android:fillColor="#22D3EE" android:pathData="M65,32h9v44h-9z"/>
+    <path android:fillColor="#A78BFA" android:pathData="M34,32h9l31,44h-9z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M80,22l2.2,5.8 5.8,2.2 -5.8,2.2 -2.2,5.8 -2.2,-5.8 -5.8,-2.2 5.8,-2.2z"/>
+</vector>
