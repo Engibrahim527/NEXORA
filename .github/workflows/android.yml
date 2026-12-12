@@ -38,6 +38,14 @@ jobs:
             echo "NEXORA_KEY_PASSWORD=${{ secrets.NEXORA_KEY_PASSWORD }}" >> "$GITHUB_ENV"
           fi
 
+      - name: Fetch Robolectric runtime (with retries)
+        run: |
+          for i in 1 2 3 4; do
+            ./gradlew :app:prepareRobolectric && exit 0
+            echo "Download failed (attempt $i), retrying..."; sleep $((i * 20))
+          done
+          exit 1
+
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
