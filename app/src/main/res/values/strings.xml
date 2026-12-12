@@ -129,4 +129,10 @@
     <string name="knowledge_budget">حد السياق المعرفي: %1$dK حرف</string>
     <string name="github_token">GitHub token (اختياري)</string>
     <string name="github_token_desc">للمستودعات الخاصة. يُحفظ مشفّراً على جهازك.</string>
+    <string name="notif_working">NEXORA يعمل…</string>
+    <string name="notif_ready">الإجابة جاهزة ✓</string>
+    <string name="notif_failed">تعذّر إكمال الإجابة</string>
+    <string name="channel_work">العمل في الخلفية</string>
+    <string name="channel_done">الإجابات الجاهزة</string>
+    <string name="connection_lost">انقطع الاتصال بالخادم ولم تنجح إعادة المحاولة. اضغط إعادة التوليد للمتابعة.</string>
 </resources>

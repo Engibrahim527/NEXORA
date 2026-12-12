@@ -41,8 +41,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by repo.settings.state.collectAsStateWithLifecycle()
-            val vm: ChatViewModel = viewModel { ChatViewModel(repo) }
-            val arenaVm: ArenaViewModel = viewModel { ArenaViewModel(repo) }
+            val vm: ChatViewModel = viewModel { ChatViewModel(repo, (application as NexoraApp).generator) }
+            val arenaVm: ArenaViewModel = viewModel { ArenaViewModel(repo, applicationContext) }
             val knowledgeVm: KnowledgeViewModel = viewModel { KnowledgeViewModel(repo, (application as NexoraApp).installer) }
             chatVm = vm
             var screen by rememberSaveable {

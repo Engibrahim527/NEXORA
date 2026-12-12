@@ -128,4 +128,10 @@
     <string name="knowledge_budget">Knowledge context limit: %1$dK characters</string>
     <string name="github_token">GitHub token (optional)</string>
     <string name="github_token_desc">For private repositories. Stored encrypted on this device.</string>
+    <string name="notif_working">NEXORA is working…</string>
+    <string name="notif_ready">Answer ready ✓</string>
+    <string name="notif_failed">Could not finish the answer</string>
+    <string name="channel_work">Background work</string>
+    <string name="channel_done">Finished answers</string>
+    <string name="connection_lost">The connection to the server was lost and retrying failed. Tap regenerate to continue.</string>
 </resources>

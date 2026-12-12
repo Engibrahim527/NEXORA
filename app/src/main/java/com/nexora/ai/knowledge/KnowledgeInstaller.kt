@@ -33,6 +33,7 @@ class KnowledgeInstaller(
     private val db: AppDatabase,
     private val fetcher: GitHubFetcher,
     private val scope: CoroutineScope,
+    private val appContext: android.content.Context? = null,
 ) {
     private val dao = db.knowledge()
     private val _installs = MutableStateFlow<List<InstallState>>(emptyList())
@@ -41,13 +42,14 @@ class KnowledgeInstaller(
 
     fun dismiss(key: String) = _installs.update { l -> l.filterNot { it.key == key } }
 
-    fun cancel(key: String) { jobs.remove(key)?.cancel(); dismiss(key) }
+    fun cancel(key: String) { jobs.remove(key)?.cancel(); com.nexora.ai.service.KeepAlive.release("install:$key"); dismiss(key) }
 
     /** Starts installation in the app scope so it continues while the user navigates. */
     fun install(input: String, kind: InstallKind, existingId: Long? = null): String? {
         val ref = GitHubRef.parse(input) ?: return null
         val state = InstallState(label = ref.slug + (if (ref.path.isNotEmpty()) "/" + ref.path else ""))
         _installs.update { it + state }
+        appContext?.let { com.nexora.ai.service.KeepAlive.acquire(it, "install:" + state.key, "⬇ " + state.label) }
         jobs[state.key] = scope.launch {
             try {
                 val summary = installNow(ref, kind, existingId) { stage, files ->
@@ -60,6 +62,7 @@ class KnowledgeInstaller(
                 patch(state.key) { it.copy(stage = InstallState.Stage.FAILED, error = e.message ?: e.javaClass.simpleName) }
             } finally {
                 jobs.remove(state.key)
+                com.nexora.ai.service.KeepAlive.release("install:" + state.key)
             }
         }
         return state.key

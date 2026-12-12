@@ -27,7 +27,7 @@ data class ArenaResult(
  * Arena: one prompt answered by several models in parallel, then optionally merged by a
  * "judge" model into a single best answer that takes the strongest points of each.
  */
-class ArenaViewModel(val repo: ChatRepository) : ViewModel() {
+class ArenaViewModel(val repo: ChatRepository, private val appContext: android.content.Context) : ViewModel() {
     val models = repo.models
     val selected = MutableStateFlow<Set<String>>(emptySet())
     val prompt = MutableStateFlow("")
@@ -56,6 +56,7 @@ class ArenaViewModel(val repo: ChatRepository) : ViewModel() {
         _synthesis.value = null
         val models = selected.value.toList()
         _results.value = models.map { ArenaResult(it) }
+        keepAlive()
         jobs += viewModelScope.launch {
             // Same knowledge (skills + repo excerpts) for every model, retrieved once.
             val k = repo.retrieveKnowledge(q, "", repo.settings.current.selectedModel.ifBlank { models.first() })
@@ -107,6 +108,7 @@ class ArenaViewModel(val repo: ChatRepository) : ViewModel() {
             ApiMessage("user", body),
         )
         _synthesis.value = ArenaResult(judge)
+        keepAlive()
         jobs += viewModelScope.launch {
             try {
                 repo.api.stream(judge, msgs, 0.3f).collect { ev ->
@@ -121,5 +123,19 @@ class ArenaViewModel(val repo: ChatRepository) : ViewModel() {
         }
     }
 
-    fun stop() { jobs.forEach { it.cancel() }; jobs.clear() }
+    fun stop() { jobs.forEach { it.cancel() }; jobs.clear(); com.nexora.ai.service.KeepAlive.release(TAG) }
+
+    /** Holds the foreground service until every running arena stream has finished. */
+    private fun keepAlive() {
+        com.nexora.ai.service.KeepAlive.acquire(appContext, TAG, "⚔️ " + prompt.value.take(40))
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(500)
+            while (jobs.any { it.isActive }) kotlinx.coroutines.delay(500)
+            com.nexora.ai.service.KeepAlive.release(TAG)
+        }
+    }
+
+    override fun onCleared() { stop() }
+
+    private companion object { const val TAG = "arena" }
 }

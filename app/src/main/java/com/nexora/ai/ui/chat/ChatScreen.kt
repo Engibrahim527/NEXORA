@@ -119,6 +119,7 @@ import com.nexora.ai.R
 import com.nexora.ai.data.db.ConversationEntity
 import com.nexora.ai.data.db.MessageEntity
 import com.nexora.ai.knowledge.SourceRef
+import com.nexora.ai.data.StreamingMessage
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Folder
 import com.nexora.ai.media.AttachmentKind
@@ -145,6 +146,14 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
     val draft by vm.draft.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun askNotificationsOnce() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val prefs = ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE)
+        if (prefs.getBoolean("asked_notif", false)) return
+        prefs.edit().putBoolean("asked_notif", true).apply()
+        if (!com.nexora.ai.service.GenerationService.canNotify(ctx)) notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
 
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -227,7 +236,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
                     pending = pending, generating = streaming != null,
                     onRemove = vm::removeAttachment,
                     onAttach = vm::addAttachments,
-                    onSend = { if (vm.send(draft)) vm.draft.value = "" },
+                    onSend = { if (vm.send(draft)) { vm.draft.value = ""; askNotificationsOnce() } },
                     onStop = vm::stop,
                 )
             }

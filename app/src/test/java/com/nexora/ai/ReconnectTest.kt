@@ -1,0 +1,77 @@
+package com.nexora.ai
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.nexora.ai.data.ChatRepository
+import com.nexora.ai.data.GenEvent
+import com.nexora.ai.data.SettingsStore
+import com.nexora.ai.data.api.StreamEvent
+import com.nexora.ai.data.db.AppDatabase
+import com.nexora.ai.data.db.MessageEntity
+import com.nexora.ai.media.AttachmentProcessor
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
+
+/** A dropped connection in the middle of an answer must reconnect and continue, not fail. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
+class ReconnectTest {
+    private lateinit var db: AppDatabase
+    private lateinit var server: MockWebServer
+    private lateinit var repo: ChatRepository
+
+    @Before fun setUp() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java).allowMainThreadQueries().build()
+        server = MockWebServer().apply { start() }
+        val settings = SettingsStore(ctx)
+        settings.update { it.copy(apiKey = "k", baseUrl = server.url("/v1").toString(), autoFallback = false, knowledgeEnabled = false, systemPrompt = "") }
+        repo = ChatRepository(ctx, settings, db.dao(), AttachmentProcessor(ctx), db.knowledge())
+    }
+
+    @After fun tearDown() { db.close(); server.shutdown() }
+
+    private fun sse(vararg parts: String) =
+        parts.joinToString("") { "data: {\"choices\":[{\"delta\":{\"content\":\"$it\"}}]}\n\n" }
+
+    @Test fun continuesAfterConnectionAbort() = runBlocking {
+        // First response: one full event, then the socket is cut halfway through the body.
+        val first = sse("Hello, ") + "data: {\"choices\":[{\"delta\":{\"content\":\"" + "x".repeat(400) + "\"}}]}\n\n"
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(first)
+            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sse("world!") + "data: [DONE]\n\n"))
+
+        val history = listOf(MessageEntity(id = 1, conversationId = 1, role = "user", content = "Say hello"))
+        val events = repo.generate(history, "m").toList()
+        val text = events.filterIsInstance<GenEvent.Token>().map { it.event }.filterIsInstance<StreamEvent.Content>().joinToString("") { it.text }
+
+        assertEquals("Hello, world!", text)
+        assertTrue(events.any { it is GenEvent.Status && it.text.startsWith("↻") })
+        server.takeRequest()
+        val retry = server.takeRequest().body.readUtf8()
+        assertTrue(retry, retry.contains("\"role\":\"assistant\",\"content\":\"Hello, \""))
+        assertTrue(retry, retry.contains("Continue your previous answer"))
+    }
+
+    @Test fun apiErrorsAreNotRetried() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":{\"message\":\"bad key\"}}"))
+        val history = listOf(MessageEntity(id = 1, conversationId = 1, role = "user", content = "hi"))
+        val result = runCatching { repo.generate(history, "m").toList() }
+        assertTrue(result.exceptionOrNull()?.message == "bad key")
+        assertEquals(1, server.requestCount)
+    }
+}

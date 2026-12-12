@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nexora.ai.data.ChatRepository
+import com.nexora.ai.data.GenerationManager
+import com.nexora.ai.data.StreamingMessage
 import com.nexora.ai.data.GenEvent
 import com.nexora.ai.data.api.ApiException
 import com.nexora.ai.data.api.StreamEvent
@@ -33,18 +35,8 @@ data class PendingAttachment(
     val processing get() = meta == null && error == null
 }
 
-data class StreamingMessage(
-    val model: String,
-    val content: String = "",
-    val reasoning: String = "",
-    val status: String = "",
-    val switchedFrom: String? = null,
-    val sources: List<com.nexora.ai.knowledge.SourceRef> = emptyList(),
-    val startedAt: Long = System.currentTimeMillis(),
-)
-
 @OptIn(ExperimentalCoroutinesApi::class)
-class ChatViewModel(val repo: ChatRepository) : ViewModel() {
+class ChatViewModel(val repo: ChatRepository, private val generator: GenerationManager) : ViewModel() {
     val settings = repo.settings.state
     val models = repo.models
 
@@ -61,8 +53,10 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
         .flatMapLatest { id -> if (id == null) flowOf(emptyList()) else repo.dao.messages(id) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _streaming = MutableStateFlow<StreamingMessage?>(null)
-    val streaming: StateFlow<StreamingMessage?> = _streaming.asStateFlow()
+    /** The answer being written for the open chat (generation itself lives in [GenerationManager]). */
+    val streaming: StateFlow<StreamingMessage?> = kotlinx.coroutines.flow.combine(generator.active, _conversationId) { a, id ->
+        a?.takeIf { it.conversationId == id }?.message
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _pending = MutableStateFlow<List<PendingAttachment>>(emptyList())
     val pending: StateFlow<List<PendingAttachment>> = _pending.asStateFlow()
@@ -73,8 +67,7 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
     private val _modelsLoading = MutableStateFlow(false)
     val modelsLoading: StateFlow<Boolean> = _modelsLoading.asStateFlow()
 
-    private var genJob: Job? = null
-    val isGenerating get() = genJob?.isActive == true
+    val isGenerating get() = generator.isRunning
 
     private val _update = MutableStateFlow<com.nexora.ai.data.UpdateInfo?>(null)
     val update: StateFlow<com.nexora.ai.data.UpdateInfo?> = _update.asStateFlow()
@@ -101,7 +94,6 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
     }
 
     fun newChat() {
-        stop()
         _conversationId.value = null
         _pending.value.forEach { p -> p.meta?.let { repo.processor.delete(it.id) } }
         _pending.value = emptyList()
@@ -109,7 +101,6 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
 
     fun openChat(id: Long) {
         if (id == _conversationId.value) return
-        stop()
         _conversationId.value = id
         viewModelScope.launch {
             repo.dao.conversation(id)?.model?.takeIf { it.isNotBlank() }?.let { m ->
@@ -119,6 +110,7 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
     }
 
     fun deleteChat(id: Long) = viewModelScope.launch {
+        if (generator.active.value?.conversationId == id) generator.stop()
         if (_conversationId.value == id) newChat()
         repo.dao.messagesOnce(id).flatMap { repo.decodeAttachments(it.attachments) }.forEach { repo.processor.delete(it.id) }
         repo.dao.deleteMessages(id)
@@ -162,8 +154,14 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
     }
 
     // ---------------- sending ----------------
+    private fun busy(): Boolean {
+        if (!isGenerating) return false
+        _toast.value = "⏳ " + (generator.active.value?.message?.model?.substringAfter('/') ?: "")
+        return true
+    }
+
     fun send(text: String): Boolean {
-        if (isGenerating) return false
+        if (busy()) return false
         val ready = _pending.value
         if (ready.any { it.processing }) { _toast.value = "⏳"; return false }
         val atts = ready.mapNotNull { it.meta }
@@ -171,106 +169,41 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
         val model = repo.settings.current.selectedModel
         if (model.isBlank()) { _toast.value = "⚠️ No model"; refreshModels(); return false }
         _pending.value = emptyList()
-
-        genJob = viewModelScope.launch {
-            val cid = _conversationId.value ?: repo.dao.insert(
-                ConversationEntity(title = titleFrom(text, atts), model = model)
-            ).also { _conversationId.value = it }
+        val existing = _conversationId.value
+        return generator.start(prepare = {
+            val cid = existing ?: repo.dao.insert(ConversationEntity(title = titleFrom(text, atts), model = model))
+                .also { _conversationId.value = it }
             repo.dao.insert(
                 MessageEntity(conversationId = cid, role = "user", content = text.trim(), attachments = repo.encodeAttachments(atts))
             )
-            runGeneration(cid, model)
-        }
-        return true
+            cid
+        }, model = model)
     }
 
     /** Re-asks the last question, optionally with a different model. */
     fun regenerate(modelOverride: String? = null) {
-        if (isGenerating) return
+        if (busy()) return
         val cid = _conversationId.value ?: return
-        genJob = viewModelScope.launch {
-            val all = repo.dao.messagesOnce(cid)
-            val lastUser = all.lastOrNull { it.role == "user" } ?: return@launch
-            repo.dao.deleteMessagesFrom(cid, lastUser.id + 1)
-            runGeneration(cid, modelOverride ?: repo.settings.current.selectedModel)
-        }
+        generator.start(prepare = {
+            val lastUser = repo.dao.messagesOnce(cid).lastOrNull { it.role == "user" }
+            lastUser?.let { repo.dao.deleteMessagesFrom(cid, it.id + 1); cid }
+        }, model = modelOverride ?: repo.settings.current.selectedModel)
     }
 
     /** Edits a previous user message and continues the conversation from there. */
     fun editAndResend(messageId: Long, newText: String) {
-        if (isGenerating) return
+        if (busy()) return
         val cid = _conversationId.value ?: return
-        genJob = viewModelScope.launch {
-            val msg = repo.dao.messagesOnce(cid).firstOrNull { it.id == messageId } ?: return@launch
-            repo.dao.deleteMessagesFrom(cid, messageId + 1)
-            repo.dao.update(msg.copy(content = newText.trim()))
-            runGeneration(cid, repo.settings.current.selectedModel)
-        }
-    }
-
-    private suspend fun runGeneration(cid: Long, model: String) {
-        val history = repo.dao.messagesOnce(cid)
-        var current = StreamingMessage(model = model)
-        _streaming.value = current
-        var usage: StreamEvent.Usage? = null
-        var error: String? = null
-        try {
-            repo.generate(history, model).collect { ev ->
-                current = when (ev) {
-                    is GenEvent.Status -> current.copy(status = ev.text)
-                    is GenEvent.Sources -> current.copy(sources = ev.sources)
-                    is GenEvent.Switched -> current.copy(model = ev.model, switchedFrom = current.model, content = "", reasoning = "")
-                    is GenEvent.Token -> when (val t = ev.event) {
-                        is StreamEvent.Content -> current.copy(content = current.content + t.text, status = "")
-                        is StreamEvent.Reasoning -> current.copy(reasoning = current.reasoning + t.text)
-                        is StreamEvent.Usage -> { usage = t; current }
-                    }
-                }
-                _streaming.value = current
+        generator.start(prepare = {
+            repo.dao.messagesOnce(cid).firstOrNull { it.id == messageId }?.let { msg ->
+                repo.dao.deleteMessagesFrom(cid, messageId + 1)
+                repo.dao.update(msg.copy(content = newText.trim()))
+                cid
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            // Stopped by the user: keep whatever was produced.
-        } catch (e: Throwable) {
-            error = friendlyError(e)
-        } finally {
-            val final = current
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                if (final.content.isNotBlank() || final.reasoning.isNotBlank() || error != null) {
-                    repo.dao.insert(
-                        MessageEntity(
-                            conversationId = cid,
-                            role = "assistant",
-                            content = if (error != null && final.content.isBlank()) error!! else final.content,
-                            reasoning = final.reasoning,
-                            model = final.model,
-                            isError = error != null && final.content.isBlank(),
-                            promptTokens = usage?.promptTokens ?: 0,
-                            completionTokens = usage?.completionTokens ?: 0,
-                            durationMs = System.currentTimeMillis() - final.startedAt,
-                            sources = repo.encodeSources(final.sources),
-                        )
-                    )
-                }
-                repo.dao.conversation(cid)?.let { repo.dao.update(it.copy(updatedAt = System.currentTimeMillis(), model = final.model)) }
-                _streaming.value = null
-            }
-        }
+        }, model = repo.settings.current.selectedModel)
     }
 
-    fun stop() {
-        genJob?.cancel()
-        genJob = null
-    }
-
-    private fun friendlyError(e: Throwable): String = when {
-        e is ApiException && e.code == 401 -> "🔑 401 — API key invalid or revoked. Open Settings and paste a valid key.\n\n${e.message}"
-        e is ApiException && e.code == 429 -> "⏱ 429 — Rate limit reached for free models. Wait a moment or pick another model.\n\n${e.message}"
-        e is ApiException && e.code == 402 -> "💳 402 — Insufficient credits for this model. Choose a :free model.\n\n${e.message}"
-        e is ApiException -> "⚠️ ${e.code}: ${e.message}"
-        e is java.net.UnknownHostException -> "📡 No internet connection."
-        e is java.net.SocketTimeoutException -> "⏳ The server took too long to respond. Try again."
-        else -> "⚠️ ${e.message ?: e.javaClass.simpleName}"
-    }
+    fun stop() = generator.stop()
 
     private fun titleFrom(text: String, atts: List<AttachmentMeta>): String {
         val t = text.trim().lineSequence().firstOrNull().orEmpty()
@@ -281,5 +214,4 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
         }
     }
 
-    override fun onCleared() { genJob?.cancel() }
 }

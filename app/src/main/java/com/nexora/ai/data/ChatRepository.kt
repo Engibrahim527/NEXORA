@@ -179,11 +179,25 @@ class ChatRepository(
             try {
                 val messages = buildMessages(history, candidate, retrieval?.context) { emit(GenEvent.Status(it)) }
                 emit(GenEvent.Status(""))
-                api.stream(candidate.id, messages, settings.current.temperature).collect {
-                    if (it is StreamEvent.Content || it is StreamEvent.Reasoning) produced = true
-                    emit(GenEvent.Token(it))
+                val partial = StringBuilder()
+                var reconnects = 0
+                while (true) {
+                    try {
+                        // After a dropped connection, ask the same model to continue its own partial answer.
+                        val request = if (partial.isEmpty()) messages
+                        else messages + ApiMessage("assistant", partial.toString()) + ApiMessage("user", CONTINUE_PROMPT)
+                        api.stream(candidate.id, request, settings.current.temperature).collect {
+                            if (it is StreamEvent.Content) partial.append(it.text)
+                            if (it is StreamEvent.Content || it is StreamEvent.Reasoning) produced = true
+                            emit(GenEvent.Token(it))
+                        }
+                        return@flow
+                    } catch (e: java.io.IOException) {
+                        if (e is kotlinx.coroutines.CancellationException || !produced || ++reconnects > MAX_RECONNECTS) throw e
+                        emit(GenEvent.Status("↻ $reconnects/$MAX_RECONNECTS"))
+                        kotlinx.coroutines.delay(1500L * reconnects)
+                    }
                 }
-                return@flow
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -195,6 +209,10 @@ class ChatRepository(
     }
 
     companion object {
+        private const val MAX_RECONNECTS = 3
+        const val CONTINUE_PROMPT =
+            "The connection dropped. Continue your previous answer exactly where it stopped, without repeating " +
+                "anything already written and without any preamble."
         const val DESCRIBE_PROMPT =
             "You are a meticulous visual analyst. Describe the attached content so completely that someone who " +
                 "cannot see it could answer ANY question about it. Transcribe ALL visible text verbatim (keep the " +

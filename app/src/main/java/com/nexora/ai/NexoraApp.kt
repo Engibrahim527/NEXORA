@@ -17,6 +17,8 @@ class NexoraApp : Application() {
         private set
     lateinit var installer: KnowledgeInstaller
         private set
+    lateinit var generator: com.nexora.ai.data.GenerationManager
+        private set
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -24,7 +26,9 @@ class NexoraApp : Application() {
         val db = AppDatabase.create(this)
         val settings = SettingsStore(this)
         repo = ChatRepository(this, settings, db.dao(), AttachmentProcessor(this), db.knowledge())
-        installer = KnowledgeInstaller(db, GitHubFetcher({ settings.current.githubToken }), appScope)
+        installer = KnowledgeInstaller(db, GitHubFetcher({ settings.current.githubToken }), appScope, this)
+        generator = com.nexora.ai.data.GenerationManager(this, repo, appScope)
+        com.nexora.ai.service.GenerationService.createChannels(this)
         // Remove attachment folders that no message references any more.
         appScope.launch {
             runCatching {
