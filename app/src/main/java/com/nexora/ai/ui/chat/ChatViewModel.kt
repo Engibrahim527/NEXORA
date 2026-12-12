@@ -39,6 +39,7 @@ data class StreamingMessage(
     val reasoning: String = "",
     val status: String = "",
     val switchedFrom: String? = null,
+    val sources: List<com.nexora.ai.knowledge.SourceRef> = emptyList(),
     val startedAt: Long = System.currentTimeMillis(),
 )
 
@@ -217,6 +218,7 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
             repo.generate(history, model).collect { ev ->
                 current = when (ev) {
                     is GenEvent.Status -> current.copy(status = ev.text)
+                    is GenEvent.Sources -> current.copy(sources = ev.sources)
                     is GenEvent.Switched -> current.copy(model = ev.model, switchedFrom = current.model, content = "", reasoning = "")
                     is GenEvent.Token -> when (val t = ev.event) {
                         is StreamEvent.Content -> current.copy(content = current.content + t.text, status = "")
@@ -245,6 +247,7 @@ class ChatViewModel(val repo: ChatRepository) : ViewModel() {
                             promptTokens = usage?.promptTokens ?: 0,
                             completionTokens = usage?.completionTokens ?: 0,
                             durationMs = System.currentTimeMillis() - final.startedAt,
+                            sources = repo.encodeSources(final.sources),
                         )
                     )
                 }

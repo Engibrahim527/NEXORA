@@ -8,6 +8,10 @@ import com.nexora.ai.data.api.ModelInfo
 import com.nexora.ai.data.api.StreamEvent
 import com.nexora.ai.data.db.ChatDao
 import com.nexora.ai.data.db.MessageEntity
+import com.nexora.ai.data.db.KnowledgeDao
+import com.nexora.ai.knowledge.KnowledgeEngine
+import com.nexora.ai.knowledge.Retrieval
+import com.nexora.ai.knowledge.SourceRef
 import com.nexora.ai.media.AttachmentMeta
 import com.nexora.ai.media.AttachmentProcessor
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +28,7 @@ sealed interface GenEvent {
     data class Status(val text: String) : GenEvent
     data class Switched(val model: String, val reason: String) : GenEvent
     data class Token(val event: StreamEvent) : GenEvent
+    data class Sources(val sources: List<SourceRef>) : GenEvent
 }
 
 class ChatRepository(
@@ -31,8 +36,24 @@ class ChatRepository(
     val settings: SettingsStore,
     val dao: ChatDao,
     val processor: AttachmentProcessor,
+    val knowledgeDao: KnowledgeDao,
 ) {
     val api = ApiClient({ settings.current.baseUrl }, { settings.current.apiKey })
+    val knowledge = KnowledgeEngine(knowledgeDao, api)
+    private val sourceList = ListSerializer(SourceRef.serializer())
+
+    fun encodeSources(list: List<SourceRef>): String = json.encodeToString(sourceList, list)
+    fun decodeSources(raw: String): List<SourceRef> =
+        runCatching { json.decodeFromString(sourceList, raw) }.getOrDefault(emptyList())
+
+    /** Retrieves relevant skills/repo excerpts for [query]; null when nothing applies or knowledge is off. */
+    suspend fun retrieveKnowledge(query: String, previous: String, model: String, onStatus: suspend (String) -> Unit = {}): Retrieval? {
+        val s = settings.current
+        if (!s.knowledgeEnabled || !knowledge.hasKnowledge()) return null
+        return runCatching {
+            knowledge.retrieve(query, previous, model.takeIf { s.smartRouting }, s.knowledgeBudget, onStatus)
+        }.getOrNull()
+    }
     private val json = Json { ignoreUnknownKeys = true }
     private val cacheFile = File(context.filesDir, "models.json")
     private val metaList = ListSerializer(AttachmentMeta.serializer())
@@ -79,11 +100,13 @@ class ChatRepository(
     private suspend fun buildMessages(
         history: List<MessageEntity>,
         target: ModelInfo,
+        knowledgeContext: String?,
         onStatus: suspend (String) -> Unit,
     ): List<ApiMessage> {
         val s = settings.current
         val out = mutableListOf<ApiMessage>()
-        if (s.systemPrompt.isNotBlank()) out += ApiMessage("system", s.systemPrompt)
+        val system = listOfNotNull(s.systemPrompt.takeIf { it.isNotBlank() }, knowledgeContext).joinToString("\n\n")
+        if (system.isNotBlank()) out += ApiMessage("system", system)
         val relay = if (!target.vision && s.visionRelay) visionModel()?.takeIf { it.id != target.id } else null
 
         for (m in history) {
@@ -137,12 +160,24 @@ class ChatRepository(
             }
         }.take(if (allowFallback) 4 else 1)
 
+        // Knowledge: pick relevant skills & repository excerpts once, before trying models.
+        val users = history.filter { it.role == "user" }
+        val last = users.lastOrNull()
+        val query = listOfNotNull(last?.content, last?.let { decodeAttachments(it.attachments).joinToString(" ") { a -> a.name } })
+            .joinToString(" ").trim()
+        val retrieval = if (query.isNotBlank()) {
+            retrieveKnowledge(query, users.dropLast(1).lastOrNull()?.content.orEmpty(), primary.id) { st ->
+                emit(GenEvent.Status(if (st == "🧭") "🧭 …" else "📚 …"))
+            }
+        } else null
+        retrieval?.let { emit(GenEvent.Sources(it.sources)) }
+
         var lastError: Throwable? = null
         for ((index, candidate) in candidates.withIndex()) {
             if (index > 0) emit(GenEvent.Switched(candidate.id, lastError?.message ?: ""))
             var produced = false
             try {
-                val messages = buildMessages(history, candidate) { emit(GenEvent.Status(it)) }
+                val messages = buildMessages(history, candidate, retrieval?.context) { emit(GenEvent.Status(it)) }
                 emit(GenEvent.Status(""))
                 api.stream(candidate.id, messages, settings.current.temperature).collect {
                     if (it is StreamEvent.Content || it is StreamEvent.Reasoning) produced = true

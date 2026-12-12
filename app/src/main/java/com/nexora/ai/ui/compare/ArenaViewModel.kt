@@ -54,25 +54,32 @@ class ArenaViewModel(val repo: ChatRepository) : ViewModel() {
         if (q.isBlank() || selected.value.isEmpty()) return
         stop()
         _synthesis.value = null
-        val system = repo.settings.current.systemPrompt
-        val msgs = listOfNotNull(system.takeIf { it.isNotBlank() }?.let { ApiMessage("system", it) }, ApiMessage("user", q))
-        _results.value = selected.value.map { ArenaResult(it) }
-        selected.value.forEach { id ->
-            jobs += viewModelScope.launch {
-                try {
-                    repo.api.stream(id, msgs, repo.settings.current.temperature).collect { ev -> patch(id) { r ->
-                        when (ev) {
-                            is StreamEvent.Content -> r.copy(content = r.content + ev.text, firstTokenMs = r.firstTokenMs ?: (System.currentTimeMillis() - r.startedAt))
-                            is StreamEvent.Reasoning -> r.copy(reasoning = r.reasoning + ev.text)
-                            is StreamEvent.Usage -> r
-                        }
-                    } }
-                    patch(id) { it.copy(done = true, totalMs = System.currentTimeMillis() - it.startedAt) }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    patch(id) { it.copy(done = true) }
-                } catch (e: Throwable) {
-                    patch(id) { it.copy(done = true, error = e.message ?: "error") }
-                }
+        val models = selected.value.toList()
+        _results.value = models.map { ArenaResult(it) }
+        jobs += viewModelScope.launch {
+            // Same knowledge (skills + repo excerpts) for every model, retrieved once.
+            val k = repo.retrieveKnowledge(q, "", repo.settings.current.selectedModel.ifBlank { models.first() })
+            val system = listOfNotNull(repo.settings.current.systemPrompt.takeIf { it.isNotBlank() }, k?.context).joinToString("\n\n")
+            val msgs = listOfNotNull(system.takeIf { it.isNotBlank() }?.let { ApiMessage("system", it) }, ApiMessage("user", q))
+            models.forEach { id -> launchModel(id, msgs) }
+        }
+    }
+
+    private fun launchModel(id: String, msgs: List<ApiMessage>) {
+        jobs += viewModelScope.launch {
+            try {
+                repo.api.stream(id, msgs, repo.settings.current.temperature).collect { ev -> patch(id) { r ->
+                    when (ev) {
+                        is StreamEvent.Content -> r.copy(content = r.content + ev.text, firstTokenMs = r.firstTokenMs ?: (System.currentTimeMillis() - r.startedAt))
+                        is StreamEvent.Reasoning -> r.copy(reasoning = r.reasoning + ev.text)
+                        is StreamEvent.Usage -> r
+                    }
+                } }
+                patch(id) { it.copy(done = true, totalMs = System.currentTimeMillis() - it.startedAt) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                patch(id) { it.copy(done = true) }
+            } catch (e: Throwable) {
+                patch(id) { it.copy(done = true, error = e.message ?: "error") }
             }
         }
     }

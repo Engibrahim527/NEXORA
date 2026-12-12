@@ -21,6 +21,14 @@ data class AppSettings(
     val autoFallback: Boolean = true,
     val visionRelay: Boolean = true,
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    /** Use installed skills & repositories as context. */
+    val knowledgeEnabled: Boolean = true,
+    /** Let the model pick relevant skills/repos and expand keywords (one extra fast call). */
+    val smartRouting: Boolean = true,
+    /** Max characters of knowledge injected per question. */
+    val knowledgeBudget: Int = 32_000,
+    /** Optional GitHub token for private repositories and higher limits. */
+    val githubToken: String = "",
 ) {
     val isConfigured get() = apiKey.isNotBlank()
 
@@ -67,6 +75,10 @@ class SettingsStore(context: Context) {
         maxPdfPages = prefs.getInt("pdf_pages", 20),
         autoFallback = prefs.getBoolean("auto_fallback", true),
         visionRelay = prefs.getBoolean("vision_relay", true),
+        knowledgeEnabled = prefs.getBoolean("knowledge", true),
+        smartRouting = prefs.getBoolean("smart_routing", true),
+        knowledgeBudget = prefs.getInt("knowledge_budget", 32_000),
+        githubToken = prefs.getString("github_token", "") ?: "",
         theme = runCatching { ThemeMode.valueOf(prefs.getString("theme", "SYSTEM")!!) }.getOrDefault(ThemeMode.SYSTEM),
     )
 
@@ -84,6 +96,10 @@ class SettingsStore(context: Context) {
             .putBoolean("auto_fallback", s.autoFallback)
             .putBoolean("vision_relay", s.visionRelay)
             .putString("theme", s.theme.name)
+            .putBoolean("knowledge", s.knowledgeEnabled)
+            .putBoolean("smart_routing", s.smartRouting)
+            .putInt("knowledge_budget", s.knowledgeBudget)
+            .putString("github_token", s.githubToken.trim())
             .apply()
         _state.value = s.copy(apiKey = s.apiKey.trim(), baseUrl = s.baseUrl.trim().trimEnd('/'))
     }

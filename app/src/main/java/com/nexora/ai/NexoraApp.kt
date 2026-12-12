@@ -4,6 +4,8 @@ import android.app.Application
 import com.nexora.ai.data.ChatRepository
 import com.nexora.ai.data.SettingsStore
 import com.nexora.ai.data.db.AppDatabase
+import com.nexora.ai.knowledge.GitHubFetcher
+import com.nexora.ai.knowledge.KnowledgeInstaller
 import com.nexora.ai.media.AttachmentProcessor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,12 +15,16 @@ import kotlinx.coroutines.launch
 class NexoraApp : Application() {
     lateinit var repo: ChatRepository
         private set
+    lateinit var installer: KnowledgeInstaller
+        private set
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
         val db = AppDatabase.create(this)
-        repo = ChatRepository(this, SettingsStore(this), db.dao(), AttachmentProcessor(this))
+        val settings = SettingsStore(this)
+        repo = ChatRepository(this, settings, db.dao(), AttachmentProcessor(this), db.knowledge())
+        installer = KnowledgeInstaller(db, GitHubFetcher({ settings.current.githubToken }), appScope)
         // Remove attachment folders that no message references any more.
         appScope.launch {
             runCatching {

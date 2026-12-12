@@ -118,6 +118,9 @@ import coil.compose.AsyncImage
 import com.nexora.ai.R
 import com.nexora.ai.data.db.ConversationEntity
 import com.nexora.ai.data.db.MessageEntity
+import com.nexora.ai.knowledge.SourceRef
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Folder
 import com.nexora.ai.media.AttachmentKind
 import com.nexora.ai.media.AttachmentMeta
 import com.nexora.ai.ui.components.MarkdownText
@@ -129,7 +132,7 @@ import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () -> Unit) {
+fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () -> Unit, onOpenKnowledge: () -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val models by vm.models.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
@@ -161,6 +164,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
                 onNew = { vm.newChat(); scope.launch { drawer.close() } },
                 onOpen = { vm.openChat(it); scope.launch { drawer.close() } },
                 onArena = { scope.launch { drawer.close() }; onOpenArena() },
+                onKnowledge = { scope.launch { drawer.close() }; onOpenKnowledge() },
                 onSettings = { scope.launch { drawer.close() }; onOpenSettings() },
                 onDelete = vm::deleteChat, onRename = vm::renameChat, onPin = vm::togglePin,
             )
@@ -210,7 +214,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
                 }
                 Box(Modifier.weight(1f)) {
                     if (messages.isEmpty() && streaming == null) {
-                        EmptyState(modelsCount = models.size, onSuggestion = { vm.draft.value = it }, onArena = onOpenArena)
+                        EmptyState(modelsCount = models.size, onSuggestion = { vm.draft.value = it }, onArena = onOpenArena, onKnowledge = onOpenKnowledge)
                     } else {
                         MessageList(
                             messages = messages, streaming = streaming, vm = vm,
@@ -255,7 +259,7 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
 // ------------------------------------------------------------------ empty state
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EmptyState(modelsCount: Int, onSuggestion: (String) -> Unit, onArena: () -> Unit) {
+private fun EmptyState(modelsCount: Int, onSuggestion: (String) -> Unit, onArena: () -> Unit, onKnowledge: () -> Unit) {
     val suggestions = listOf(
         Triple(Icons.Rounded.Image, R.string.sug_image_t, R.string.sug_image),
         Triple(Icons.Rounded.Videocam, R.string.sug_video_t, R.string.sug_video),
@@ -308,6 +312,18 @@ private fun EmptyState(modelsCount: Int, onSuggestion: (String) -> Unit, onArena
                     }
                 }
             }
+            Surface(
+                onClick = onKnowledge, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .5f),
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.AutoStories, null, tint = MaterialTheme.colorScheme.secondary)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(stringResource(R.string.knowledge), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.knowledge_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
         }
     }
 }
@@ -332,6 +348,7 @@ private fun MessageList(
             if (m.role == "user") UserMessage(m, vm, onEdit)
             else AssistantMessage(
                 model = m.model, content = m.content, reasoning = m.reasoning, isError = m.isError,
+                sources = remember(m.sources) { vm.repo.decodeSources(m.sources) },
                 footer = buildString {
                     if (m.durationMs > 0) append("%.1fs".format(m.durationMs / 1000f))
                     if (m.completionTokens > 0) append(" · ${m.completionTokens} tok")
@@ -344,7 +361,7 @@ private fun MessageList(
             item(key = "streaming") {
                 AssistantMessage(
                     model = s.model, content = s.content, reasoning = s.reasoning, isError = false,
-                    status = s.status, streaming = true, switchedFrom = s.switchedFrom,
+                    status = s.status, streaming = true, switchedFrom = s.switchedFrom, sources = s.sources,
                 )
             }
         }
@@ -437,6 +454,7 @@ private fun AssistantMessage(
     status: String = "",
     streaming: Boolean = false,
     switchedFrom: String? = null,
+    sources: List<SourceRef> = emptyList(),
     canRegenerate: Boolean = false,
     onRegenerate: () -> Unit = {},
 ) {
@@ -473,6 +491,7 @@ private fun AssistantMessage(
                 }
             }
         }
+        if (sources.isNotEmpty()) SourcesRow(sources)
         Spacer(Modifier.padding(top = 4.dp))
         when {
             isError -> Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp)) {
@@ -493,6 +512,40 @@ private fun AssistantMessage(
                 if (canRegenerate) SmallAction(Icons.Rounded.Refresh, stringResource(R.string.regenerate), onRegenerate)
                 Spacer(Modifier.weight(1f))
                 if (footer.isNotBlank()) Text(footer, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SourcesRow(sources: List<SourceRef>) {
+    val context = LocalContext.current
+    var expanded by remember { mutableStateOf(false) }
+    val shown = if (expanded) sources else sources.take(4)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(top = 6.dp),
+    ) {
+        shown.forEach { s ->
+            Surface(
+                onClick = { if (s.url.isNotBlank()) context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(s.url))) },
+                shape = RoundedCornerShape(10.dp),
+                color = if (s.kind == "skill") MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (s.kind == "skill") Icons.Rounded.AutoStories else Icons.Rounded.Folder, null, Modifier.size(14.dp))
+                    Text(
+                        " " + if (s.kind == "skill") s.title else s.title.substringAfterLast('/'),
+                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp),
+                        style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
+                    )
+                }
+            }
+        }
+        if (sources.size > 4 && !expanded) {
+            Surface(onClick = { expanded = true }, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                Text("+${sources.size - 4}", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), fontSize = 12.sp)
             }
         }
     }
@@ -602,6 +655,7 @@ private fun HistoryDrawer(
     onNew: () -> Unit,
     onOpen: (Long) -> Unit,
     onArena: () -> Unit,
+    onKnowledge: () -> Unit,
     onSettings: () -> Unit,
     onDelete: (Long) -> Unit,
     onRename: (Long, String) -> Unit,
@@ -620,6 +674,7 @@ private fun HistoryDrawer(
             }
             NavigationDrawerItem(label = { Text(stringResource(R.string.new_chat)) }, selected = false, onClick = onNew, icon = { Icon(Icons.Rounded.EditNote, null) })
             NavigationDrawerItem(label = { Text(stringResource(R.string.arena)) }, selected = false, onClick = onArena, icon = { Icon(Icons.Rounded.CompareArrows, null) })
+            NavigationDrawerItem(label = { Text(stringResource(R.string.knowledge)) }, selected = false, onClick = onKnowledge, icon = { Icon(Icons.Rounded.AutoStories, null) })
             OutlinedTextField(
                 q, { query.value = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 placeholder = { Text(stringResource(R.string.search_chats)) }, singleLine = true,

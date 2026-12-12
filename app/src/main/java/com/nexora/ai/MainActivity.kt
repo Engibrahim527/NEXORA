@@ -23,10 +23,12 @@ import com.nexora.ai.ui.chat.ChatScreen
 import com.nexora.ai.ui.chat.ChatViewModel
 import com.nexora.ai.ui.compare.ArenaScreen
 import com.nexora.ai.ui.compare.ArenaViewModel
+import com.nexora.ai.ui.knowledge.KnowledgeScreen
+import com.nexora.ai.ui.knowledge.KnowledgeViewModel
 import com.nexora.ai.ui.settings.SettingsScreen
 import com.nexora.ai.ui.theme.NexoraTheme
 
-enum class Screen { Chat, Arena, Settings }
+enum class Screen { Chat, Arena, Settings, Knowledge }
 
 class MainActivity : ComponentActivity() {
     private var chatVm: ChatViewModel? = null
@@ -41,6 +43,7 @@ class MainActivity : ComponentActivity() {
             val settings by repo.settings.state.collectAsStateWithLifecycle()
             val vm: ChatViewModel = viewModel { ChatViewModel(repo) }
             val arenaVm: ArenaViewModel = viewModel { ArenaViewModel(repo) }
+            val knowledgeVm: KnowledgeViewModel = viewModel { KnowledgeViewModel(repo, (application as NexoraApp).installer) }
             chatVm = vm
             var screen by rememberSaveable {
                 mutableStateOf(if (settings.isConfigured) Screen.Chat else Screen.Settings)
@@ -53,7 +56,11 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = screen != Screen.Chat && settings.isConfigured) { screen = Screen.Chat }
                 AnimatedContent(screen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { s ->
                     when (s) {
-                        Screen.Chat -> ChatScreen(vm, onOpenSettings = { screen = Screen.Settings }, onOpenArena = { screen = Screen.Arena })
+                        Screen.Chat -> ChatScreen(
+                            vm, onOpenSettings = { screen = Screen.Settings }, onOpenArena = { screen = Screen.Arena },
+                            onOpenKnowledge = { screen = Screen.Knowledge },
+                        )
+                        Screen.Knowledge -> KnowledgeScreen(knowledgeVm, onBack = { screen = Screen.Chat })
                         Screen.Arena -> ArenaScreen(arenaVm, onBack = { screen = Screen.Chat })
                         Screen.Settings -> SettingsScreen(repo, onBack = {
                             if (repo.settings.current.isConfigured) {

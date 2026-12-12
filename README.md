@@ -30,6 +30,7 @@
 | 👁️ | **جسر الرؤية** | إذا اخترت نموذجاً نصياً فقط، يصف نموذج رؤية الصور والفيديو بتفصيل كامل ويمرّر الوصف له. **كل نموذج يستطيع "رؤية" المرفقات** |
 | ↻ | **التبديل التلقائي** | إذا تعطّل نموذج أو بلغ حد الاستخدام، يكمل نموذج مجاني آخر دون تدخل منك |
 | ⚔️ | **ساحة النماذج** | سؤال واحد تجيب عنه كل النماذج بالتوازي، مع مقارنة السرعة والجودة، ثم **دمج أفضل إجابة** بواسطة نموذج حَكَم |
+| 📚 | **السكلز والمستودعات** | ثبّت سكلز (`SKILL.md`) أو أي مستودع من GitHub **مرة واحدة**، فيُخزَّن ويُفهرس على الجهاز. مع كل سؤال يختار المحرك السكلز والملفات المناسبة لموضوعه، ويضيفها للسياق، ويعرض المصادر تحت الإجابة |
 | 🧠 | **عرض التفكير** | يعرض خطوات تفكير النماذج التي تدعم ذلك (Qwen3 وDeepSeek R1 وغيرها) |
 | 🗂️ | **سجل المحادثات** | بحث، تثبيت، إعادة تسمية، حذف، تعديل رسالة وإعادة إرسالها، وإعادة توليد الرد |
 | 🎙️ | **إدخال صوتي** | تحدّث بدل الكتابة |
@@ -37,6 +38,27 @@
 | 🔄 | **تحديثات تلقائية** | التطبيق ينبّهك عند صدور نسخة جديدة على GitHub |
 | 🔒 | **الأمان** | المفتاح مشفّر بـ Android Keystore على جهازك ولا يُرفع إلى المستودع أبداً |
 | 🌍 | **عربي وإنجليزي** | واجهة RTL كاملة، ووضع فاتح وداكن |
+
+## 📚 المعرفة: السكلز والمستودعات
+
+افتح **القائمة ← المعرفة**، وألصق أي رابط من GitHub، ثم اضغط **تثبيت**:
+
+| ما تضيفه | مثال | ما يحدث |
+|---|---|---|
+| مستودع سكلز | `anthropics/skills` | كل مجلد فيه `SKILL.md` يتحول إلى سكل مستقل يمكن تفعيله أو تعطيله، وملفاته المرجعية تُفهرس أيضاً |
+| مجلد أو ملف واحد | `github.com/o/r/tree/main/skills/pdf` | يثبّت هذا الجزء فقط |
+| مستودع كود أو توثيق | `github.com/o/r` | تُفهرس كل الملفات النصية، ويُتجاهل `node_modules` و`build` والملفات الثنائية |
+
+**كيف يختار المحرك المصادر لكل سؤال:**
+1. **@الإشارة:** اكتب `@اسم-السكل` أو `@اسم-المستودع` لفرض استخدامه.
+2. **التوجيه الذكي:** يقرأ النموذج فهرس السكلز والمستودعات، فيختار المناسب ويولّد كلمات بحث بالإنجليزية. بهذا يجد السؤال العربي مصادر مكتوبة بالإنجليزية.
+3. **بحث BM25 محلي** (SQLite FTS4) على فهرس يفهم العربية (بدون تشكيل، وبتوحيد الهمزات والتاء المربوطة) والكود (يفكّك `camelCase` و`snake_case`).
+4. يُجمَع أفضل سكلز ومقاطع ضمن حدّ حجم قابل للتعديل، وتظهر المصادر تحت الإجابة مع روابط إلى أسطرها على GitHub.
+
+- التنزيل يتم كملف zip واحد لكل مستودع، فلا يتأثر بحدود GitHub API.
+- **تحديث من GitHub** يعيد المزامنة، ويحافظ على السكلز التي عطّلتها.
+- للمستودعات الخاصة أضف GitHub token في إعدادات المعرفة.
+- تبويب **اختبار** يريك ما سيُختار لأي سؤال قبل أن تسأله.
 
 ## 📲 التثبيت
 
@@ -56,6 +78,7 @@ app/src/main/java/com/nexora/ai/
 │   ├── ChatRepository.kt       # المحرك: جسر الرؤية، التبديل التلقائي، بناء السياق
 │   ├── Settings.kt             # إعدادات مشفّرة (EncryptedSharedPreferences)
 │   └── UpdateChecker.kt        # فحص إصدارات GitHub
+├── knowledge/                  # السكلز والمستودعات: تنزيل، فهرسة FTS، توجيه ذكي، BM25
 ├── media/AttachmentProcessor.kt # صور، فيديو→إطارات، PDF→صفحات، Office→نص، كود
 └── ui/                         # Jetpack Compose + Material 3
     ├── chat/                   # الشاشة الرئيسية
@@ -87,6 +110,7 @@ NEXORA is a native Kotlin/Compose client for OpenAI-compatible gateways (BazaarL
 - **Multimodal attachments:** images, **video** (up to 48 timestamped key frames plus metadata), **PDF** (every page rendered), Office documents, and code/text files.
 - **Vision relay:** text-only models get an exhaustive description of images and video written by a vision model, so every model can "see".
 - **Auto-fallback:** if a model errors or is rate-limited, another free model takes over.
+- **Skills & repositories:** install GitHub skill packs (`SKILL.md`) and code/docs repos once; they are indexed locally (SQLite FTS4, Arabic-aware tokenizer) and, per question, a model router + BM25 picks the relevant skills and excerpts, injects them as context and cites them under the answer.
 - **Model Arena:** ask all models in parallel, compare them, and merge the best answer with a judge model.
 - Streaming Markdown, visible reasoning, searchable history, voice input, share-to-app, encrypted key storage, in-app update notifications, Arabic and English UI with full RTL support.
 
