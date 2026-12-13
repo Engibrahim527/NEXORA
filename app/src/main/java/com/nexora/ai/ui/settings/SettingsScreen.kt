@@ -27,6 +27,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -77,8 +78,18 @@ fun SettingsScreen(repo: ChatRepository, onBack: () -> Unit) {
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var visionPicker by remember { mutableStateOf(false) }
+    var gemini by remember { mutableStateOf(s.geminiKey) }
+    var groq by remember { mutableStateOf(s.groqKey) }
+    var openrouter by remember { mutableStateOf(s.openrouterKey) }
+    var pollinations by remember { mutableStateOf(s.pollinationsKey) }
+    val anyKey = listOf(key, gemini, groq, openrouter).any { it.isNotBlank() }
 
-    fun persist() = repo.settings.update { it.copy(apiKey = key, baseUrl = baseUrl.ifBlank { AppSettings.DEFAULT_BASE_URL }, systemPrompt = system) }
+    fun persist() = repo.settings.update {
+        it.copy(
+            apiKey = key, baseUrl = baseUrl.ifBlank { AppSettings.DEFAULT_BASE_URL }, systemPrompt = system,
+            geminiKey = gemini, groqKey = groq, openrouterKey = openrouter, pollinationsKey = pollinations,
+        )
+    }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -131,7 +142,7 @@ fun SettingsScreen(repo: ChatRepository, onBack: () -> Unit) {
                                 testing = false
                             }
                         },
-                        enabled = key.isNotBlank() && !testing,
+                        enabled = anyKey && !testing,
                     ) { Text(stringResource(R.string.save_and_test)) }
                     if (testing) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(22.dp), strokeWidth = 2.dp)
                 }
@@ -143,6 +154,39 @@ fun SettingsScreen(repo: ChatRepository, onBack: () -> Unit) {
                     if (!it.startsWith("⚠️")) Button({ onBack() }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.start_chatting)) }
                 }
                 Text(stringResource(R.string.key_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            Section(stringResource(R.string.brain)) {
+                Text(stringResource(R.string.brain_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ToggleRow(stringResource(R.string.auto_mode), stringResource(R.string.auto_mode_desc), s.autoMode) { v ->
+                    repo.settings.update { it.copy(autoMode = v) }
+                }
+                ToggleRow(stringResource(R.string.image_gen), stringResource(R.string.image_gen_desc), s.imageGeneration) { v ->
+                    repo.settings.update { it.copy(imageGeneration = v) }
+                }
+                Text(stringResource(R.string.more_providers), fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
+                ProviderKey(com.nexora.ai.data.brain.Provider.GEMINI.label, gemini, com.nexora.ai.data.brain.Provider.GEMINI.keyPage) { gemini = it; testResult = null }
+                ProviderKey(com.nexora.ai.data.brain.Provider.GROQ.label, groq, com.nexora.ai.data.brain.Provider.GROQ.keyPage) { groq = it; testResult = null }
+                ProviderKey(com.nexora.ai.data.brain.Provider.OPENROUTER.label, openrouter, com.nexora.ai.data.brain.Provider.OPENROUTER.keyPage) { openrouter = it; testResult = null }
+                ProviderKey(stringResource(R.string.pollinations_key), pollinations, "https://auth.pollinations.ai") { pollinations = it }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = {
+                            persist(); testing = true; testResult = null
+                            scope.launch {
+                                testResult = repo.refreshModels().fold(
+                                    { context.getString(R.string.connected_models, it.size, it.count { m -> m.vision }) },
+                                    { "⚠️ " + it.message },
+                                )
+                                testing = false
+                            }
+                        },
+                        enabled = anyKey && !testing,
+                    ) { Text(stringResource(R.string.save_and_test)) }
+                    if (testing) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(22.dp), strokeWidth = 2.dp)
+                }
+                testResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                Text(stringResource(R.string.providers_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             Section(stringResource(R.string.intelligence)) {
@@ -207,6 +251,26 @@ fun SettingsScreen(repo: ChatRepository, onBack: () -> Unit) {
         title = stringResource(R.string.vision_model), onRefresh = { scope.launch { repo.refreshModels() } },
         onPick = { m -> repo.settings.update { it.copy(visionModel = m.id) }; visionPicker = false },
         onDismiss = { visionPicker = false },
+    )
+}
+
+@Composable
+private fun ProviderKey(label: String, value: String, keyPage: String, onChange: (String) -> Unit) {
+    val context = LocalContext.current
+    var show by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(label) },
+        leadingIcon = { Icon(if (value.isBlank()) Icons.Rounded.Key else Icons.Rounded.CheckCircle, null) },
+        visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            Row {
+                IconButton({ show = !show }) { Icon(if (show) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null) }
+                TextButton({ context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(keyPage))) }) { Text(stringResource(R.string.get_key_short)) }
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
     )
 }
 

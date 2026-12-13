@@ -156,7 +156,7 @@ class ChatViewModel(val repo: ChatRepository, private val generator: GenerationM
     // ---------------- sending ----------------
     private fun busy(): Boolean {
         if (!isGenerating) return false
-        _toast.value = "⏳ " + (generator.active.value?.message?.model?.substringAfter('/') ?: "")
+        _toast.value = "⏳ " + (generator.active.value?.message?.model?.let { com.nexora.ai.data.api.modelLabel(it) } ?: "")
         return true
     }
 
@@ -166,8 +166,10 @@ class ChatViewModel(val repo: ChatRepository, private val generator: GenerationM
         if (ready.any { it.processing }) { _toast.value = "⏳"; return false }
         val atts = ready.mapNotNull { it.meta }
         if (text.isBlank() && atts.isEmpty()) return false
-        val model = repo.settings.current.selectedModel
-        if (model.isBlank()) { _toast.value = "⚠️ No model"; refreshModels(); return false }
+        val s = repo.settings.current
+        if (repo.models.value.isEmpty()) refreshModels(silent = true)
+        val model = s.selectedModel.ifBlank { repo.models.value.firstOrNull()?.id.orEmpty() }
+        if (model.isBlank() && !s.autoMode) { _toast.value = "⚠️ No model"; refreshModels(); return false }
         _pending.value = emptyList()
         val existing = _conversationId.value
         return generator.start(prepare = {

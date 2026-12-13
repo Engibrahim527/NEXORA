@@ -5,6 +5,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -33,7 +34,7 @@ import java.util.concurrent.TimeUnit
 class ApiClient(
     private val baseUrl: () -> String,
     private val apiKey: () -> String,
-) {
+) : LlmApi {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val http = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -60,7 +61,7 @@ class ApiClient(
     private fun parseModel(o: JsonObject): ModelInfo? {
         val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return null
         val name = o["name"]?.jsonPrimitive?.contentOrNull ?: id
-        val ctx = o["context_length"]?.jsonPrimitive?.intOrNull
+        val ctx = (o["context_length"] ?: o["context_window"])?.jsonPrimitive?.intOrNull
             ?: (o["top_provider"] as? JsonObject)?.get("context_length")?.jsonPrimitive?.intOrNull
         val arch = o["architecture"] as? JsonObject
         val inputs = (arch?.get("input_modalities") as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
@@ -112,13 +113,15 @@ class ApiClient(
         }.toString().toRequestBody(JSON)
 
     /** Streams tokens as they arrive. Cancelling the collector cancels the HTTP call. */
-    fun stream(model: String, messages: List<ApiMessage>, temperature: Float): Flow<StreamEvent> = flow {
+    override fun stream(model: String, messages: List<ApiMessage>, temperature: Float): Flow<StreamEvent> = flow {
         val call = http.newCall(
             request("/chat/completions").header("Accept", "text/event-stream")
                 .post(buildBody(model, messages, temperature, true)).build()
         )
         currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
-        call.execute().use { resp ->
+        // Failures travel as a value through the IO hop and are re-thrown on the collector's side, so an
+        // error never cancels text that was already received (see the transform below).
+        try { call.execute().use { resp ->
             ensureOk(resp)
             val contentType = resp.header("Content-Type").orEmpty()
             val source = resp.body!!.source()
@@ -148,8 +151,12 @@ class ApiClient(
                 }
                 usageOf(obj)?.let { emit(it) }
             }
+        } } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            emit(StreamEvent.Failure(e))
         }
-    }.flowOn(Dispatchers.IO)
+    }.flowOn(Dispatchers.IO).transform { if (it is StreamEvent.Failure) throw it.error else emit(it) }
 
     private suspend fun kotlinx.coroutines.flow.FlowCollector<StreamEvent>.emitAll(events: List<StreamEvent>) =
         events.forEach { emit(it) }
@@ -174,7 +181,7 @@ class ApiClient(
     }
 
     /** Non-streaming call returning the full answer text. */
-    suspend fun complete(model: String, messages: List<ApiMessage>, temperature: Float = 0.2f): String =
+    override suspend fun complete(model: String, messages: List<ApiMessage>, temperature: Float): String =
         withContext(Dispatchers.IO) {
             http.newCall(request("/chat/completions").post(buildBody(model, messages, temperature, false)).build())
                 .execute().use { resp ->

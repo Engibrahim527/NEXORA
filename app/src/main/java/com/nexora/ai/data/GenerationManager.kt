@@ -27,6 +27,8 @@ data class StreamingMessage(
     val status: String = "",
     val switchedFrom: String? = null,
     val sources: List<SourceRef> = emptyList(),
+    val images: List<com.nexora.ai.media.AttachmentMeta> = emptyList(),
+    val task: com.nexora.ai.data.brain.Task? = null,
     val startedAt: Long = System.currentTimeMillis(),
 )
 
@@ -75,11 +77,19 @@ class GenerationManager(
                 current = when (ev) {
                     is GenEvent.Status -> current.copy(status = ev.text)
                     is GenEvent.Sources -> current.copy(sources = ev.sources)
-                    is GenEvent.Switched -> current.copy(model = ev.model, switchedFrom = current.model, content = "", reasoning = "")
+                    is GenEvent.Routed -> current.copy(model = ev.model, task = ev.task)
+                    is GenEvent.Switched -> if (ev.continuing) current.copy(model = ev.model, switchedFrom = current.model)
+                        else current.copy(model = ev.model, switchedFrom = current.model, content = "", reasoning = "")
+                    is GenEvent.Image -> current.copy(
+                        images = current.images + ev.meta, status = "",
+                        content = ev.plan.caption.ifBlank { "🎨" },
+                        reasoning = ChatRepository.PROMPT_TAG + " " + ev.plan.prompt,
+                    )
                     is GenEvent.Token -> when (val t = ev.event) {
                         is StreamEvent.Content -> current.copy(content = current.content + t.text, status = "")
                         is StreamEvent.Reasoning -> current.copy(reasoning = current.reasoning + t.text)
                         is StreamEvent.Usage -> { usage = t; current }
+                        is StreamEvent.Failure -> current
                     }
                 }
                 _active.value = ActiveGeneration(cid, current)
@@ -92,6 +102,7 @@ class GenerationManager(
             val final = current
             withContext(NonCancellable) {
                 val failed = error != null && final.content.isBlank()
+                val firstAnswer = repo.dao.messagesOnce(cid).count { it.role == "assistant" } == 0
                 if (final.content.isNotBlank() || final.reasoning.isNotBlank() || error != null) {
                     repo.dao.insert(
                         MessageEntity(
@@ -105,8 +116,17 @@ class GenerationManager(
                             completionTokens = usage?.completionTokens ?: 0,
                             durationMs = System.currentTimeMillis() - final.startedAt,
                             sources = repo.encodeSources(final.sources),
+                            attachments = repo.encodeAttachments(final.images),
                         )
                     )
+                }
+                if (firstAnswer && !failed && final.content.isNotBlank()) {
+                    val question = history.lastOrNull { it.role == "user" }?.content.orEmpty()
+                    scope.launch {
+                        repo.suggestTitle(question.ifBlank { final.content }, final.content)?.let { t ->
+                            repo.dao.conversation(cid)?.let { repo.dao.update(it.copy(title = t)) }
+                        }
+                    }
                 }
                 val conv = repo.dao.conversation(cid)
                 conv?.let { repo.dao.update(it.copy(updatedAt = System.currentTimeMillis(), model = final.model)) }
@@ -127,7 +147,7 @@ class GenerationManager(
 
     private fun friendlyError(e: Throwable): String = when {
         e is ApiException && e.code == 401 -> "🔑 401 — API key invalid or revoked. Open Settings and paste a valid key.\n\n${e.message}"
-        e is ApiException && e.code == 429 -> "⏱ 429 — Rate limit reached for free models. Wait a moment or pick another model.\n\n${e.message}"
+        e is ApiException && e.code == 429 -> "⏱ 429 — All available free models are at their limit right now. Wait a few minutes, or add another free provider key in Settings.\n\n${e.message}"
         e is ApiException && e.code == 402 -> "💳 402 — Insufficient credits for this model. Choose a :free model.\n\n${e.message}"
         e is ApiException -> "⚠️ ${e.code}: ${e.message}"
         e is java.net.UnknownHostException -> "📡 No internet connection."

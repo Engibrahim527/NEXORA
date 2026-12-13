@@ -82,6 +82,22 @@ class AttachmentProcessor(private val context: Context) {
     }
 
     // ---------- images ----------
+    /** Stores an image file produced by the app itself (e.g. a generated picture) as an attachment. */
+    suspend fun importImage(file: File, name: String): AttachmentMeta = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val dir = dir(id).apply { mkdirs() }
+        try {
+            val (kind, parts, detail) = image(Uri.fromFile(file), dir, name)
+            File(dir, "parts.json").writeText(json.encodeToString(partsSerializer, parts))
+            val thumb = parts.filterIsInstance<StoredPart.Image>().firstOrNull()?.let { File(dir, it.file).absolutePath }
+            AttachmentMeta(id, kind, name, "image/jpeg", file.length(), thumb, detail)
+        } catch (e: Throwable) {
+            dir.deleteRecursively(); throw e
+        } finally {
+            file.delete()
+        }
+    }
+
     private fun image(uri: Uri, dir: File, name: String): Triple<AttachmentKind, List<StoredPart>, String> {
         val bmp = decodeSampled(uri, MAX_IMAGE_SIDE) ?: throw UnsupportedAttachmentException(name)
         val rotated = applyExif(uri, bmp)

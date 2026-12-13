@@ -1,6 +1,6 @@
 package com.nexora.ai.knowledge
 
-import com.nexora.ai.data.api.ApiClient
+import com.nexora.ai.data.api.LlmApi
 import com.nexora.ai.data.api.ApiMessage
 import com.nexora.ai.data.db.ChunkEntity
 import com.nexora.ai.data.db.KnowledgeDao
@@ -35,7 +35,7 @@ data class Retrieval(
  *  3. BM25 full-text ranking over the local index picks the best skill and code/doc excerpts,
  *  4. everything is packed into a size budget and injected as system context.
  */
-class KnowledgeEngine(private val dao: KnowledgeDao, private val api: ApiClient) {
+class KnowledgeEngine(private val dao: KnowledgeDao, private val api: LlmApi) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     suspend fun hasKnowledge() = dao.enabledSources().isNotEmpty()

@@ -67,6 +67,31 @@ class ReconnectTest {
         assertTrue(retry, retry.contains("Continue your previous answer"))
     }
 
+    @Test fun switchesModelMidAnswerAndContinues() = runBlocking {
+        server.enqueue(MockResponse().setBody(
+            "{\"data\":[{\"id\":\"a/strong-70b:free\"},{\"id\":\"b/small-8b:free\"}]}"
+        ))
+        repo.refreshModels().getOrThrow()
+        // The first model writes part of the answer, then runs out of quota.
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+            .setBody(sse("Hello, ") + "data: {\"error\":{\"message\":\"quota exceeded for today\"}}\n\n"))
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sse("world!") + "data: [DONE]\n\n"))
+
+        val history = listOf(MessageEntity(id = 1, conversationId = 1, role = "user", content = "Say hello"))
+        val events = repo.generate(history, "").toList()
+        val text = events.filterIsInstance<GenEvent.Token>().map { it.event }.filterIsInstance<StreamEvent.Content>().joinToString("") { it.text }
+
+        assertEquals("Hello, world!", text)
+        val switched = events.filterIsInstance<GenEvent.Switched>().single()
+        assertTrue(switched.continuing)
+        server.takeRequest() // models
+        val first = server.takeRequest().body.readUtf8()
+        val second = server.takeRequest().body.readUtf8()
+        assertTrue(first, first.contains("a/strong-70b:free")) // the stronger model is tried first
+        assertTrue(second, second.contains("b/small-8b:free"))
+        assertTrue(second, second.contains("\"role\":\"assistant\",\"content\":\"Hello, \""))
+    }
+
     @Test fun apiErrorsAreNotRetried() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":{\"message\":\"bad key\"}}"))
         val history = listOf(MessageEntity(id = 1, conversationId = 1, role = "user", content = "hi"))

@@ -1,5 +1,13 @@
 package com.nexora.ai.ui.chat
 
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ArrowUpward
+import com.nexora.ai.data.api.modelLabel
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
@@ -187,7 +195,15 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
                         IconButton({ scope.launch { drawer.open() } }) { Icon(Icons.Rounded.Menu, stringResource(R.string.history)) }
                     },
                     title = {
-                        Surface(
+                        if (settings.autoMode) {
+                            val title = conversations.firstOrNull { it.id == currentId }?.title
+                            Text(
+                                title ?: "NEXORA", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                                fontFamily = if (title == null) FontFamily.Serif else FontFamily.Default,
+                                modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                            )
+                        } else Surface(
                             onClick = { showPicker = true },
                             shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -204,7 +220,6 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
                         }
                     },
                     actions = {
-                        IconButton(onOpenArena) { Icon(Icons.Rounded.CompareArrows, stringResource(R.string.arena)) }
                         IconButton({ vm.newChat() }) { Icon(Icons.Rounded.EditNote, stringResource(R.string.new_chat)) }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -223,13 +238,16 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
                 }
                 Box(Modifier.weight(1f)) {
                     if (messages.isEmpty() && streaming == null) {
-                        EmptyState(modelsCount = models.size, onSuggestion = { vm.draft.value = it }, onArena = onOpenArena, onKnowledge = onOpenKnowledge)
+                        EmptyState()
                     } else {
                         MessageList(
                             messages = messages, streaming = streaming, vm = vm,
                             onEdit = { editing = it },
                         )
                     }
+                }
+                if (messages.isEmpty() && streaming == null && draft.isBlank()) {
+                    SuggestionChips { vm.draft.value = it }
                 }
                 Composer(
                     text = draft, onText = { vm.draft.value = it },
@@ -266,72 +284,63 @@ fun ChatScreen(vm: ChatViewModel, onOpenSettings: () -> Unit, onOpenArena: () ->
 }
 
 // ------------------------------------------------------------------ empty state
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EmptyState(modelsCount: Int, onSuggestion: (String) -> Unit, onArena: () -> Unit, onKnowledge: () -> Unit) {
-    val suggestions = listOf(
-        Triple(Icons.Rounded.Image, R.string.sug_image_t, R.string.sug_image),
-        Triple(Icons.Rounded.Videocam, R.string.sug_video_t, R.string.sug_video),
-        Triple(Icons.Rounded.PictureAsPdf, R.string.sug_pdf_t, R.string.sug_pdf),
-        Triple(Icons.Rounded.Code, R.string.sug_code_t, R.string.sug_code),
-    )
-    LazyColumn(
-        Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp),
+private fun EmptyState() {
+    val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        item {
-            Box(Modifier.size(72.dp).clip(RoundedCornerShape(22.dp)).background(BrandGradient), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(36.dp))
-            }
-            Spacer(Modifier.padding(8.dp))
-            Text("NEXORA", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text(
-                stringResource(R.string.tagline, modelsCount),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = 4.dp, bottom = 24.dp),
-            )
-        }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 2) {
-                suggestions.forEach { (icon, title, prompt) ->
-                    val p = stringResource(prompt)
-                    Surface(
-                        onClick = { onSuggestion(p) }, shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.weight(1f),
-                    ) {
-                        Column(Modifier.padding(14.dp)) {
-                            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-                            Text(stringResource(title), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
-                            Text(p, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-        }
-        item {
+        SparkMark(44.dp)
+        Text(
+            stringResource(if (hour in 4..11) R.string.greeting_morning else R.string.greeting_evening),
+            fontFamily = FontFamily.Serif, fontSize = 32.sp, textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(top = 18.dp),
+        )
+        Text(
+            stringResource(R.string.greeting_sub), fontFamily = FontFamily.Serif, fontSize = 20.sp, textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/** NEXORA's mark: a soft copper spark. */
+@Composable
+private fun SparkMark(size: androidx.compose.ui.unit.Dp, pulsing: Boolean = false) {
+    val scale = if (pulsing) {
+        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "spark")
+        t.animateFloat(
+            0.82f, 1.08f,
+            androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween<Float>(700), androidx.compose.animation.core.RepeatMode.Reverse,
+            ), label = "s",
+        ).value
+    } else 1f
+    Icon(
+        Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale; rotationZ = if (pulsing) (scale - 1f) * 90f else 0f },
+    )
+}
+
+@Composable
+private fun SuggestionChips(onPick: (String) -> Unit) {
+    val chips = listOf(
+        R.string.chip_image to R.string.chip_image_p, R.string.chip_write to R.string.chip_write_p,
+        R.string.chip_code to R.string.chip_code_p, R.string.chip_learn to R.string.chip_learn_p,
+        R.string.chip_analyze to R.string.chip_analyze_p,
+    )
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(bottom = 4.dp),
+    ) {
+        items(chips) { (label, prompt) ->
+            val p = stringResource(prompt)
             Surface(
-                onClick = onArena, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f),
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                onClick = { onPick(if (p.endsWith("…") || p.endsWith(".")) p else "$p ") },
+                shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.CompareArrows, null, tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(stringResource(R.string.arena), fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(R.string.arena_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            Surface(
-                onClick = onKnowledge, shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .5f),
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-            ) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.AutoStories, null, tint = MaterialTheme.colorScheme.secondary)
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(stringResource(R.string.knowledge), fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(R.string.knowledge_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                Text(stringResource(label), Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 14.sp)
             }
         }
     }
@@ -358,6 +367,7 @@ private fun MessageList(
             else AssistantMessage(
                 model = m.model, content = m.content, reasoning = m.reasoning, isError = m.isError,
                 sources = remember(m.sources) { vm.repo.decodeSources(m.sources) },
+                images = remember(m.attachments) { vm.repo.decodeAttachments(m.attachments) },
                 footer = buildString {
                     if (m.durationMs > 0) append("%.1fs".format(m.durationMs / 1000f))
                     if (m.completionTokens > 0) append(" · ${m.completionTokens} tok")
@@ -371,6 +381,7 @@ private fun MessageList(
                 AssistantMessage(
                     model = s.model, content = s.content, reasoning = s.reasoning, isError = false,
                     status = s.status, streaming = true, switchedFrom = s.switchedFrom, sources = s.sources,
+                    images = s.images, task = s.task,
                 )
             }
         }
@@ -391,8 +402,8 @@ private fun UserMessage(m: MessageEntity, vm: ChatViewModel, onEdit: (MessageEnt
         }
         if (m.content.isNotBlank()) Box {
             Surface(
-                shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 modifier = Modifier.widthIn(max = 320.dp).combinedClickable(onClick = {}, onLongClick = { menu = true }),
             ) {
                 Text(m.content, Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -464,36 +475,33 @@ private fun AssistantMessage(
     streaming: Boolean = false,
     switchedFrom: String? = null,
     sources: List<SourceRef> = emptyList(),
+    images: List<AttachmentMeta> = emptyList(),
+    task: com.nexora.ai.data.brain.Task? = null,
     canRegenerate: Boolean = false,
     onRegenerate: () -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     var showReasoning by remember { mutableStateOf(false) }
+    var fullImage by remember { mutableStateOf<AttachmentMeta?>(null) }
+    val speaking by Speech.speakingText.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(22.dp).clip(CircleShape).background(BrandGradient), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(13.dp))
-            }
-            Text(
-                model.substringAfter('/'), Modifier.padding(start = 8.dp), fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium.copy(textDirection = TextDirection.Ltr),
-            )
-        }
         switchedFrom?.let {
-            Text(stringResource(R.string.switched_model, it.substringAfter('/')), fontSize = 11.sp, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(top = 4.dp))
+            Text(stringResource(R.string.switched_model, modelLabel(it)), fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(bottom = 4.dp))
         }
         if (reasoning.isNotBlank()) {
             Surface(
                 onClick = { showReasoning = !showReasoning }, shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.padding(top = 6.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.padding(bottom = 6.dp),
             ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text(
-                        "🧠 " + stringResource(if (streaming && content.isBlank()) R.string.thinking else R.string.show_reasoning),
-                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(if (streaming && content.isBlank()) R.string.thinking else R.string.show_reasoning),
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     AnimatedVisibility(showReasoning) {
                         Text(reasoning, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                     }
@@ -501,28 +509,88 @@ private fun AssistantMessage(
             }
         }
         if (sources.isNotEmpty()) SourcesRow(sources)
-        Spacer(Modifier.padding(top = 4.dp))
+        images.forEach { img ->
+            img.thumbnail?.let { path ->
+                AsyncImage(
+                    model = File(path), contentDescription = content, contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { fullImage = img },
+                )
+            }
+        }
         when {
             isError -> Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp)) {
                 Text(content, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
             }
             content.isNotBlank() -> MarkdownText(content + if (streaming) " ▍" else "")
-            streaming -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text(status.ifBlank { stringResource(R.string.generating) }, Modifier.padding(start = 10.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (streaming && images.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+                SparkMark(22.dp, pulsing = true)
+                if (content.isBlank()) Text(
+                    status.takeIf { it.isNotBlank() && !it.startsWith("🎨") } ?: stringResource(taskLabel(task)),
+                    Modifier.padding(start = 10.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
-        if (!streaming && content.isNotBlank()) {
+        if (!streaming && (content.isNotBlank() || images.isNotEmpty())) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SmallAction(Icons.Rounded.ContentCopy, stringResource(R.string.copy)) { clipboard.setText(AnnotatedString(content)) }
-                SmallAction(Icons.Rounded.Share, stringResource(R.string.share)) {
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, content), null))
+                if (images.isEmpty() && !isError) {
+                    val reading = speaking == content
+                    SmallAction(if (reading) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp, stringResource(if (reading) R.string.stop_reading else R.string.read_aloud)) {
+                        if (reading) Speech.stop() else Speech.speak(context, content)
+                    }
+                }
+                SmallAction(Icons.Rounded.Share, stringResource(if (images.isEmpty()) R.string.share else R.string.save_image)) {
+                    if (images.isEmpty()) {
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, content), null))
+                    } else shareImage(context, images.first())
                 }
                 if (canRegenerate) SmallAction(Icons.Rounded.Refresh, stringResource(R.string.regenerate), onRegenerate)
                 Spacer(Modifier.weight(1f))
-                if (footer.isNotBlank()) Text(footer, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                Text(
+                    listOf(modelLabel(model), footer).filter { it.isNotBlank() }.joinToString(" · "),
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.outline, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall.copy(textDirection = TextDirection.Ltr),
+                    modifier = Modifier.widthIn(max = 200.dp),
+                )
             }
         }
+    }
+    fullImage?.let { img ->
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { fullImage = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black).clickable { fullImage = null }, contentAlignment = Alignment.Center) {
+                AsyncImage(model = File(img.thumbnail!!), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth())
+                IconButton({ shareImage(context, img) }, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp)) {
+                    Icon(Icons.Rounded.Share, stringResource(R.string.save_image), tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+private fun taskLabel(task: com.nexora.ai.data.brain.Task?): Int = when (task) {
+    com.nexora.ai.data.brain.Task.CODE -> R.string.task_code
+    com.nexora.ai.data.brain.Task.REASONING -> R.string.task_reasoning
+    com.nexora.ai.data.brain.Task.VISION -> R.string.task_vision
+    com.nexora.ai.data.brain.Task.LONG -> R.string.task_long
+    com.nexora.ai.data.brain.Task.IMAGE -> R.string.task_image
+    else -> R.string.task_chat
+}
+
+private fun shareImage(context: android.content.Context, img: AttachmentMeta) {
+    val path = img.thumbnail ?: return
+    runCatching {
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", File(path))
+        context.startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null,
+            )
+        )
     }
 }
 
@@ -606,28 +674,15 @@ private fun Composer(
                     }
                 }
             }
-            Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(4.dp)) {
-                    Box {
-                        IconButton({ menu = true }) { Icon(Icons.Rounded.Add, stringResource(R.string.attach)) }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem({ Text(stringResource(R.string.attach_media)) }, {
-                                menu = false; media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            }, leadingIcon = { Icon(Icons.Rounded.Image, null) })
-                            DropdownMenuItem({ Text(stringResource(R.string.attach_files)) }, {
-                                menu = false; files.launch(arrayOf("*/*"))
-                            }, leadingIcon = { Icon(Icons.Rounded.AttachFile, null) })
-                            DropdownMenuItem({ Text(stringResource(R.string.attach_camera)) }, {
-                                menu = false; camera.launch(newCaptureUri("jpg"))
-                            }, leadingIcon = { Icon(Icons.Rounded.PhotoCamera, null) })
-                            DropdownMenuItem({ Text(stringResource(R.string.attach_record)) }, {
-                                menu = false; video.launch(newCaptureUri("mp4"))
-                            }, leadingIcon = { Icon(Icons.Rounded.Videocam, null) })
-                        }
-                    }
+            Surface(
+                shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 2.dp,
+            ) {
+                Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
                     TextField(
                         value = text, onValueChange = onText,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 180.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = 200.dp),
                         placeholder = { Text(stringResource(R.string.ask_anything)) },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
                         colors = TextFieldDefaults.colors(
@@ -635,18 +690,46 @@ private fun Composer(
                             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                         ),
                     )
-                    when {
-                        generating -> FilledIconButton(onStop, colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.error)) {
-                            Icon(Icons.Rounded.Stop, stringResource(R.string.stop))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box {
+                            Surface(
+                                onClick = { menu = true }, shape = CircleShape, color = Color.Transparent,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.padding(4.dp).size(36.dp),
+                            ) { Icon(Icons.Rounded.Add, stringResource(R.string.attach), Modifier.padding(7.dp)) }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem({ Text(stringResource(R.string.attach_media)) }, {
+                                    menu = false; media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                }, leadingIcon = { Icon(Icons.Rounded.Image, null) })
+                                DropdownMenuItem({ Text(stringResource(R.string.attach_files)) }, {
+                                    menu = false; files.launch(arrayOf("*/*"))
+                                }, leadingIcon = { Icon(Icons.Rounded.AttachFile, null) })
+                                DropdownMenuItem({ Text(stringResource(R.string.attach_camera)) }, {
+                                    menu = false; camera.launch(newCaptureUri("jpg"))
+                                }, leadingIcon = { Icon(Icons.Rounded.PhotoCamera, null) })
+                                DropdownMenuItem({ Text(stringResource(R.string.attach_record)) }, {
+                                    menu = false; video.launch(newCaptureUri("mp4"))
+                                }, leadingIcon = { Icon(Icons.Rounded.Videocam, null) })
+                            }
                         }
-                        text.isBlank() && pending.isEmpty() -> IconButton({
+                        Spacer(Modifier.weight(1f))
+                        IconButton({
                             runCatching {
                                 voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
                             }
-                        }) { Icon(Icons.Rounded.Mic, stringResource(R.string.voice)) }
-                        else -> FilledIconButton(onSend, enabled = pending.none { it.processing }) {
-                            Icon(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.send))
+                        }) { Icon(Icons.Rounded.Mic, stringResource(R.string.voice), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        when {
+                            generating -> FilledIconButton(onStop, Modifier.size(38.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.onSurface)) {
+                                Icon(Icons.Rounded.Stop, stringResource(R.string.stop), Modifier.size(20.dp))
+                            }
+                            else -> FilledIconButton(
+                                onSend, Modifier.size(38.dp),
+                                enabled = (text.isNotBlank() || pending.isNotEmpty()) && pending.none { it.processing },
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.ArrowUpward, stringResource(R.string.send), Modifier.size(20.dp))
+                            }
                         }
                     }
                 }

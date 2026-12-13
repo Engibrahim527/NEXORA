@@ -73,7 +73,7 @@ class ArenaViewModel(val repo: ChatRepository, private val appContext: android.c
                     when (ev) {
                         is StreamEvent.Content -> r.copy(content = r.content + ev.text, firstTokenMs = r.firstTokenMs ?: (System.currentTimeMillis() - r.startedAt))
                         is StreamEvent.Reasoning -> r.copy(reasoning = r.reasoning + ev.text)
-                        is StreamEvent.Usage -> r
+                        is StreamEvent.Usage, is StreamEvent.Failure -> r
                     }
                 } }
                 patch(id) { it.copy(done = true, totalMs = System.currentTimeMillis() - it.startedAt) }
