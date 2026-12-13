@@ -93,10 +93,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    testImplementation("org.robolectric:robolectric:4.14.1") {
-        // The native runtime is a very large download; the legacy SQLite engine is enough for our tests.
-        exclude(group = "org.robolectric", module = "nativeruntime-dist-compat")
-    }
+    testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("androidx.room:room-testing:2.6.1")
 }
@@ -116,4 +113,11 @@ tasks.withType<Test>().configureEach {
     dependsOn(prepareRobolectric)
     systemProperty("robolectric.offline", "true")
     systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.absolutePath)
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showCauses = true
+        showStackTraces = true
+    }
+    doFirst { robolectricDepsDir.get().asFile.listFiles()?.forEach { println("robolectric-deps: ${it.name} ${it.length()}") } }
 }
