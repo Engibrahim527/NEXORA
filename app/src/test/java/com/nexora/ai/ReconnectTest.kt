@@ -27,7 +27,7 @@ import org.robolectric.annotation.SQLiteMode
 
 /** A dropped connection in the middle of an answer must reconnect and continue, not fail. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 @SQLiteMode(SQLiteMode.Mode.LEGACY)
 class ReconnectTest {
     private lateinit var db: AppDatabase

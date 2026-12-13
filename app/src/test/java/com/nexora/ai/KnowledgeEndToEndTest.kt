@@ -34,7 +34,7 @@ import java.util.zip.ZipOutputStream
 
 /** Installs skills + a repo into a real Room/FTS database and checks that retrieval picks the right ones. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [35])
 @SQLiteMode(SQLiteMode.Mode.LEGACY)
 class KnowledgeEndToEndTest {
     private lateinit var db: AppDatabase

@@ -102,7 +102,7 @@ dependencies {
 // downloaded by Robolectric itself at test time, which fails when Maven Central rate-limits.
 val robolectricRuntime: Configuration by configurations.creating
 dependencies {
-    robolectricRuntime("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
 val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
 val prepareRobolectric by tasks.registering(Copy::class) {
