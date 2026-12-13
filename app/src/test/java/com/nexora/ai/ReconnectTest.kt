@@ -92,6 +92,28 @@ class ReconnectTest {
         assertTrue(second, second.contains("\"role\":\"assistant\",\"content\":\"Hello, \""))
     }
 
+    @Test fun waitsAndRetriesWhenEveryModelIsBusy() = runBlocking {
+        server.enqueue(MockResponse().setBody("{\"data\":[{\"id\":\"a/strong-70b:free\"},{\"id\":\"b/small-8b:free\"}]}"))
+        repo.refreshModels().getOrThrow()
+        val busy = "{\"error\":{\"message\":\"Free models share a limited site-wide capacity and it is currently full - this is not your personal quota. Retry after 30 seconds\"}}"
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "5").setBody(busy)) }
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(sse("Done") + "data: [DONE]\n\n"))
+
+        val history = listOf(MessageEntity(id = 1, conversationId = 1, role = "user", content = "hi"))
+        val events = repo.generate(history, "").toList()
+        val text = events.filterIsInstance<GenEvent.Token>().map { it.event }.filterIsInstance<StreamEvent.Content>().joinToString("") { it.text }
+        assertEquals("Done", text)
+        assertTrue(events.any { it is GenEvent.Waiting })
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun busyAndDailyLimitsAreTellApart() {
+        val busy = com.nexora.ai.data.api.ApiException(429, "Free models share a limited site-wide capacity and it is currently full. Retry after 30 seconds")
+        assertTrue(busy.isBusy); assertEquals(30, busy.retryAfterSeconds)
+        val daily = com.nexora.ai.data.api.ApiException(429, "Rate limit exceeded: free-models-per-day")
+        assertTrue(daily.isDailyLimit); assertTrue(!daily.isBusy)
+    }
+
     @Test fun apiErrorsAreNotRetried() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401).setBody("{\"error\":{\"message\":\"bad key\"}}"))
         val history = listOf(MessageEntity(id = 1, conversationId = 1, role = "user", content = "hi"))

@@ -144,15 +144,20 @@ class ModelHealth {
 
     fun failed(id: String, e: Throwable) {
         fails.merge(id, 1, Int::plus)
-        val msg = (e.message ?: "").lowercase()
-        val quota = e is ApiException && (e.code == 429 || e.code == 402 || e.code == 403) ||
-            listOf("quota", "rate limit", "rate_limit", "exhausted", "insufficient", "credits", "too many").any { it in msg }
+        val api = e as? ApiException
         val rest = when {
-            quota && listOf("day", "daily", "per_day", "rpd").any { it in msg } -> 6 * 60 * 60_000L
-            quota -> 10 * 60_000L
-            e is ApiException && e.code in listOf(400, 404, 422) -> 30 * 60_000L // model refuses this input / gone
-            else -> 90_000L
+            api == null -> 60_000L
+            api.isDailyLimit -> 6 * 60 * 60_000L
+            api.retryAfterSeconds != null -> api.retryAfterSeconds.coerceIn(5, 3600) * 1000L
+            api.isBusy -> 30_000L
+            api.code == 401 -> 10 * 60_000L // key not valid for this provider
+            api.code == 402 || api.code == 403 -> 30 * 60_000L
+            api.code in listOf(400, 404, 422) -> 30 * 60_000L // model refuses this input / gone
+            else -> 60_000L
         }
         restUntil[id] = System.currentTimeMillis() + rest
     }
+
+    /** When the soonest resting model is ready again (0 if one is ready now). */
+    fun soonestReady(ids: Collection<String>): Long = ids.minOfOrNull { readyAt(it) } ?: 0L
 }

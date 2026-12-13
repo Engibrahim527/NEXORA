@@ -76,6 +76,7 @@ class GenerationManager(
             repo.generate(history, model).collect { ev ->
                 current = when (ev) {
                     is GenEvent.Status -> current.copy(status = ev.text)
+                    is GenEvent.Waiting -> current.copy(status = context.getString(R.string.waiting_busy, ev.seconds, ev.round, ev.maxRounds))
                     is GenEvent.Sources -> current.copy(sources = ev.sources)
                     is GenEvent.Routed -> current.copy(model = ev.model, task = ev.task)
                     is GenEvent.Switched -> if (ev.continuing) current.copy(model = ev.model, switchedFrom = current.model)
@@ -145,16 +146,22 @@ class GenerationManager(
     private fun appInForeground() =
         ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
-    private fun friendlyError(e: Throwable): String = when {
-        e is ApiException && e.code == 401 -> "🔑 401 — API key invalid or revoked. Open Settings and paste a valid key.\n\n${e.message}"
-        e is ApiException && e.code == 429 -> "⏱ 429 — All available free models are at their limit right now. Wait a few minutes, or add another free provider key in Settings.\n\n${e.message}"
-        e is ApiException && e.code == 402 -> "💳 402 — Insufficient credits for this model. Choose a :free model.\n\n${e.message}"
-        e is ApiException -> "⚠️ ${e.code}: ${e.message}"
-        e is java.net.UnknownHostException -> "📡 No internet connection."
-        e is java.net.SocketTimeoutException -> "⏳ The server took too long to respond. Try again."
-        e is java.io.IOException -> "📡 ${context.getString(R.string.connection_lost)}\n\n(${e.message})"
-        else -> "⚠️ ${e.message ?: e.javaClass.simpleName}"
+    private fun friendlyError(e: Throwable): String {
+        val onlyOneProvider = repo.api.configured().size <= 1
+        val more = if (onlyOneProvider) "\n\n" + context.getString(R.string.err_add_providers) else ""
+        return when {
+            e is ApiException && e.code == 401 -> "🔑 " + context.getString(R.string.err_key) + "\n\n" + e.message.orEmpty().take(200)
+            e is ApiException && e.isDailyLimit -> "⏱ " + context.getString(R.string.err_daily) + more
+            e is ApiException && e.isBusy -> "⏱ " + context.getString(R.string.err_busy) + more
+            e is ApiException && e.code == 402 -> "💳 " + context.getString(R.string.err_credits) + more
+            e is ApiException -> "⚠️ ${e.code}: ${e.message.orEmpty().take(300)}"
+            e is java.net.UnknownHostException -> "📡 " + context.getString(R.string.err_offline)
+            e is java.net.SocketTimeoutException -> "⏳ " + context.getString(R.string.err_timeout)
+            e is java.io.IOException -> "📡 ${context.getString(R.string.connection_lost)}"
+            else -> "⚠️ ${e.message ?: e.javaClass.simpleName}"
+        }
     }
+
 
     companion object { private const val TAG = "chat" }
 }

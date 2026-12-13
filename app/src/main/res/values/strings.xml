@@ -168,4 +168,12 @@
     <string name="chip_analyze">📄 حلّل ملف</string>
     <string name="chip_analyze_p">حلّل الملف المرفق بالتفصيل</string>
     <string name="via_model">عبر %1$s</string>
+    <string name="waiting_busy">النماذج المجانية مزدحمة الآن، سأعيد المحاولة تلقائياً خلال %1$d ث… (%2$d/%3$d)</string>
+    <string name="err_busy">كل النماذج المجانية مزدحمة حالياً (السعة مشتركة بين كل مستخدمي الخدمة، وليست حصتك). حاولت عدة مرات بلا نتيجة؛ اضغط ↻ بعد دقيقة.</string>
+    <string name="err_daily">انتهت الحصة اليومية المجانية للنماذج المتاحة. تتجدد غداً.</string>
+    <string name="err_credits">هذا النموذج يحتاج رصيداً مدفوعاً.</string>
+    <string name="err_key">المفتاح غير صالح أو أُلغي. افتح الإعدادات وألصق مفتاحاً صحيحاً.</string>
+    <string name="err_offline">لا يوجد اتصال بالإنترنت.</string>
+    <string name="err_timeout">الخادم تأخر كثيراً في الرد. حاول مرة أخرى.</string>
+    <string name="err_add_providers">💡 الحل الدائم: أضف مفتاحاً مجانياً من Google Gemini أو Groq في الإعدادات ← العقل، فيصبح للعقل عشرات النماذج الإضافية ولا يتوقف عند ازدحام خدمة واحدة.</string>
 </resources>

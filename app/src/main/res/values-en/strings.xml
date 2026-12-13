@@ -167,4 +167,12 @@
     <string name="chip_analyze">📄 Analyse a file</string>
     <string name="chip_analyze_p">Analyse the attached file in detail</string>
     <string name="via_model">via %1$s</string>
+    <string name="waiting_busy">Free models are busy right now, retrying automatically in %1$ds… (%2$d/%3$d)</string>
+    <string name="err_busy">All free models are busy right now (capacity is shared by everyone using the service, it is not your quota). Several retries failed; tap ↻ in a minute.</string>
+    <string name="err_daily">The daily free quota of the available models is used up. It resets tomorrow.</string>
+    <string name="err_credits">This model needs paid credits.</string>
+    <string name="err_key">The API key is invalid or revoked. Open Settings and paste a valid key.</string>
+    <string name="err_offline">No internet connection.</string>
+    <string name="err_timeout">The server took too long to respond. Try again.</string>
+    <string name="err_add_providers">💡 Lasting fix: add a free Google Gemini or Groq key in Settings → Brain, so the brain gets dozens more models and never depends on one busy service.</string>
 </resources>

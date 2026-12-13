@@ -44,7 +44,29 @@ sealed interface StreamEvent {
     data class Failure(val error: Throwable) : StreamEvent
 }
 
-class ApiException(val code: Int, message: String) : Exception(message)
+class ApiException(val code: Int, message: String, retryAfter: Int? = null) : Exception(message) {
+    /** Seconds the server asked us to wait, from the Retry-After header or the error text. */
+    val retryAfterSeconds: Int? = retryAfter ?: RETRY_IN.find(message.lowercase())?.groupValues?.get(1)?.toIntOrNull()
+
+    /** The service is temporarily full or rate limited (not a personal, long-term limit). */
+    val isBusy: Boolean get() {
+        val m = (message ?: "").lowercase()
+        return code == 503 || code == 529 || BUSY_WORDS.any { it in m } ||
+            (code == 429 && DAILY_WORDS.none { it in m })
+    }
+
+    /** A personal daily/monthly quota is used up. */
+    val isDailyLimit: Boolean get() {
+        val m = (message ?: "").lowercase()
+        return (code == 429 || code == 402 || code == 403) && DAILY_WORDS.any { it in m } && BUSY_WORDS.none { it in m }
+    }
+
+    private companion object {
+        val RETRY_IN = Regex("(?:retry|try again)\\D{0,20}?(\\d{1,4})\\s*(?:s\\b|sec)")
+        val BUSY_WORDS = listOf("capacity", "currently full", "overloaded", "busy", "temporarily", "try again", "retry after", "upstream")
+        val DAILY_WORDS = listOf("per day", "per-day", "daily", "free-models-per-day", "rpd", "tokens per day", "monthly")
+    }
+}
 
 @Serializable
 internal data class ErrorBody(val error: ErrorDetail? = null, val message: String? = null)

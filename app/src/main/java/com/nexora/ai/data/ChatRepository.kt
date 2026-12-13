@@ -7,6 +7,7 @@ import com.nexora.ai.data.brain.ImagePlan
 import com.nexora.ai.data.brain.ModelGateway
 import com.nexora.ai.data.brain.Task
 import com.nexora.ai.media.AttachmentKind
+import com.nexora.ai.data.api.ApiException
 import com.nexora.ai.data.api.ApiMessage
 import com.nexora.ai.data.api.ContentPart
 import com.nexora.ai.data.api.ModelInfo
@@ -36,6 +37,8 @@ sealed interface GenEvent {
     data class Switched(val model: String, val reason: String, val continuing: Boolean = false) : GenEvent
     /** The brain decided what the message needs and which model starts. */
     data class Routed(val task: Task, val model: String) : GenEvent
+    /** Every model is busy right now; the brain waits [seconds] and tries again. */
+    data class Waiting(val seconds: Int, val round: Int, val maxRounds: Int) : GenEvent
     /** A generated picture, already stored as an attachment. */
     data class Image(val meta: AttachmentMeta, val plan: ImagePlan) : GenEvent
     data class Token(val event: StreamEvent) : GenEvent
@@ -208,15 +211,18 @@ class ChatRepository(
             return@flow
         }
 
-        val pool = _models.value
-        val candidates = when {
-            s.autoMode -> brain.rank(pool, task, needsVision, approxTokens).take(MAX_CANDIDATES)
-            !allowFallback -> listOf(model(modelId))
-            else -> {
-                val primary = model(modelId)
-                listOf(primary) + brain.rank(pool.filter { it.id != primary.id }, task, needsVision, approxTokens).take(MAX_CANDIDATES - 1)
-            }
-        }.ifEmpty { listOf(model(modelId)) }
+        fun pick(): List<ModelInfo> {
+            val pool = _models.value
+            return when {
+                s.autoMode -> brain.rank(pool, task, needsVision, approxTokens).take(MAX_CANDIDATES)
+                !allowFallback -> listOf(model(modelId))
+                else -> {
+                    val primary = model(modelId)
+                    listOf(primary) + brain.rank(pool.filter { it.id != primary.id }, task, needsVision, approxTokens).take(MAX_CANDIDATES - 1)
+                }
+            }.ifEmpty { listOf(model(modelId)) }
+        }
+        var candidates = pick()
         emit(GenEvent.Routed(task, candidates.first().id))
 
         // Knowledge: pick relevant skills & repository excerpts once, before trying models.
@@ -231,8 +237,14 @@ class ChatRepository(
 
         var lastError: Throwable? = null
         val partial = StringBuilder()
-        for ((index, candidate) in candidates.withIndex()) {
-            if (index > 0) emit(GenEvent.Switched(candidate.id, lastError?.message ?: "", continuing = partial.isNotEmpty()))
+        var round = 0
+        var previous: String? = null
+        while (true) {
+        for (candidate in candidates) {
+            // Within a retry round, skip models that are still resting unless nothing else is left.
+            if (round > 0 && brain.health.readyAt(candidate.id) > System.currentTimeMillis() && candidate != candidates.last()) continue
+            if (previous != null && previous != candidate.id) emit(GenEvent.Switched(candidate.id, lastError?.message ?: "", continuing = partial.isNotEmpty()))
+            previous = candidate.id
             try {
                 val messages = buildMessages(history, candidate, retrieval?.context) { emit(GenEvent.Status(it)) }
                 emit(GenEvent.Status(""))
@@ -262,6 +274,21 @@ class ChatRepository(
                 lastError = e
                 brain.health.failed(candidate.id, e)
             }
+        }
+            // Every model failed. If they are only busy (shared capacity, rate limit), wait and try again.
+            val busy = (lastError as? ApiException)?.isBusy == true || lastError is java.net.SocketTimeoutException
+            if (!busy || round >= MAX_WAIT_ROUNDS) break
+            round++
+            val waitMs = (brain.health.soonestReady(candidates.map { it.id }) - System.currentTimeMillis())
+                .coerceIn(MIN_WAIT_MS, MAX_WAIT_MS)
+            var left = (waitMs / 1000).toInt()
+            while (left > 0) {
+                emit(GenEvent.Waiting(left, round, MAX_WAIT_ROUNDS))
+                val step = minOf(left, 5)
+                kotlinx.coroutines.delay(step * 1000L)
+                left -= step
+            }
+            candidates = pick()
         }
         throw lastError ?: IllegalStateException("No model available")
     }
@@ -307,6 +334,9 @@ class ChatRepository(
     companion object {
         private const val MAX_RECONNECTS = 3
         private const val MAX_CANDIDATES = 8
+        private const val MAX_WAIT_ROUNDS = 4
+        private const val MIN_WAIT_MS = 10_000L
+        private const val MAX_WAIT_MS = 45_000L
         private const val CHARS_PER_TOKEN = 2.6
         private const val ANSWER_TOKENS = 6_000
         private const val IMAGE_CHARS = 3_000

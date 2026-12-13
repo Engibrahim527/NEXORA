@@ -138,7 +138,8 @@ class ApiClient(
                 if (data.isEmpty()) continue
                 val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: continue
                 (obj["error"] as? JsonObject)?.let { err ->
-                    throw ApiException(500, err["message"]?.jsonPrimitive?.contentOrNull ?: err.toString())
+                    val code = (err["code"] as? JsonPrimitive)?.intOrNull ?: 500
+                    throw ApiException(code, err["message"]?.jsonPrimitive?.contentOrNull ?: err.toString())
                 }
                 val choice = (obj["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
                 val delta = choice?.get("delta") as? JsonObject
@@ -196,7 +197,7 @@ class ApiClient(
         val raw = resp.body?.string().orEmpty()
         val parsed = runCatching { json.decodeFromString(ErrorBody.serializer(), raw) }.getOrNull()
         val msg = parsed?.error?.message ?: parsed?.message ?: raw.take(400).ifBlank { resp.message }
-        throw ApiException(resp.code, msg)
+        throw ApiException(resp.code, msg, resp.header("Retry-After")?.trim()?.toIntOrNull())
     }
 
     companion object {
